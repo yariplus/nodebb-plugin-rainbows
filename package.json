@@ -29,7 +29,7 @@
   "readme": "",
   "readmeFilename": "README.md",
   "nbbpm": {
-    "compatibility": "^1.0.0"
+    "compatibility": "^4.0.0"
   },
   "homepage": "https://github.com/yariplus/nodebb-plugin-rainbows"
 }

@@ -1,0 +1,21 @@
+// nodebb-plugin-rainbows
+// style.scss
+
+// Posts and titles
+
+[component="topic/title"] .rainbowified span {
+  margin: 0 !important;
+}
+
+// Composer dialog
+
+.rainbows-dialog {
+  .rainbows-swatch {
+    width: 20px;
+    height: 20px;
+  }
+
+  .rainbows-preview {
+    min-height: 3rem;
+  }
+}
