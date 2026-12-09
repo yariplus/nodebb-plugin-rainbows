@@ -2,14 +2,15 @@
 // library.js
 
 const NodeBB = module => require.main.require(module)
-const async = NodeBB('async')
-const meta = NodeBB('./src/meta')
 const user = NodeBB('./src/user')
 const topics = NodeBB('./src/topics')
 const plugins = NodeBB('./src/plugins')
+const privileges = NodeBB('./src/privileges')
+const postCache = NodeBB('./src/posts/cache')
 const Settings = NodeBB('./src/settings')
 const SocketAdmin = NodeBB('./src/socket.io/admin')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
+const routeHelpers = NodeBB('./src/routes/helpers')
 
 const RainbowVis = require('./lib/rainbowvis.js')
 
@@ -35,58 +36,59 @@ const defaultSettings = {
 // Settings object
 let settings
 
-// Capture rainbow format
-let regex = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/gm
+// Capture rainbow format: -=text=- or ~[text]~(options)
+const regex = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/gm
 
-exports.onLoad = function (params, cb) {
-  let router = params.router
-  let middleware = params.middleware
+// Topics coloured per request by the colorTopics socket call.
+const MAX_TOPICS = 100
 
-  settings = new Settings('rainbows', '1.2.0', defaultSettings, loadSettings)
+exports.onLoad = async function ({ router }) {
+  await new Promise((resolve) => {
+    settings = new Settings('rainbows', '1.2.0', defaultSettings, resolve)
+  })
+  loadSettings()
 
-  function renderAdmin (req, res, next) {
-    res.render('admin/plugins/rainbows', {})
-  }
+  routeHelpers.setupAdminPageRoute(router, '/admin/plugins/rainbows', (req, res) => {
+    res.render('admin/plugins/rainbows', { title: 'Rainbows' })
+  })
 
-  router.get('/admin/plugins/rainbows', middleware.admin.buildHeader, renderAdmin)
-  router.get('/api/admin/plugins/rainbows', renderAdmin)
-
-  SocketAdmin.settings.syncRainbows = function () {
-    settings.sync(loadSettings)
+  SocketAdmin.settings.syncRainbows = async function () {
+    await new Promise(resolve => settings.sync(resolve))
+    loadSettings()
+    // Parsed posts are cached, so drop them for the new settings to show.
+    postCache.reset()
   }
 
   SocketPlugins.rainbows = {
-    colorPost: function (socket, data, next) {
-      plugins.fireHook('filter:parse.raw', data, next)
+    // Preview for the composer dialog.
+    colorPost: async function (socket, data) {
+      return await plugins.hooks.fire('filter:parse.raw', String(data || ''))
     },
-    colorTopic: function (socket, data, next) {
-      if (data.uid === -1) next(null, remove(data.title))
-      if (data.uid === -2) next(null, parse(data.title))
-      parseTopicTitle(data.uid, data.cid, data.title, next)
-    },
-    colorTopics: function (socket, data, next) {
-      parseTopics(data.topics, next)
+    // Resolves with { topics: [{ tid, title }] }, the coloured titles of those
+    // of the given topics that the user can read and that use colours.
+    colorTopics: async function (socket, data) {
+      const tids = Array.isArray(data && data.tids) ? data.tids.slice(0, MAX_TOPICS) : []
+
+      return { topics: await colorTopics(tids, socket.uid) }
     }
   }
-
-  function loadSettings () {
-    themes = {}
-    settings.get('themes').forEach(function (theme) {
-      themes[theme.name] = theme.value
-    })
-    settings.set('themes', themes)
-  }
-
-  cb()
 }
 
-function hasPerms (uid, cid, cb) {
-  async.parallel({
-    isAdminOrGlobalMod: async.apply(user.isAdminOrGlobalMod, uid),
-    isModerator: async.apply(user.isModerator, uid, cid)
-  }, function (err, results) {
-    cb(err, results ? (results.isAdminOrGlobalMod || results.isModerator) : false)
+function loadSettings () {
+  themes = {}
+  const saved = settings.get('themes')
+  ;(Array.isArray(saved) ? saved : []).forEach(function (theme) {
+    if (theme && theme.name) themes[theme.name] = theme.value
   })
+}
+
+async function hasPerms (uid, cid) {
+  const [isAdminOrGlobalMod, isModerator] = await Promise.all([
+    user.isAdminOrGlobalMod(uid),
+    cid ? user.isModerator(uid, cid) : false
+  ])
+
+  return isAdminOrGlobalMod || isModerator
 }
 
 function readOption (options, option) {
@@ -123,17 +125,22 @@ function readOption (options, option) {
   }
 }
 
-exports.adminHeader = function (custom_header, cb) {
-  custom_header.plugins.push({
-    'route': '/plugins/rainbows',
-    'icon': '',
-    'name': '<div class="rb-nav"><img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGXRFWHRTb2Z0d2FyZQBBZG9iZSBJbWFnZVJlYWR5ccllPAAAAj5JREFUeNqkVEtrE1EYPZM7j7ya2KaJSW3AWgxiMUWCgojaaLNy4cKVIP0D1a1QUNSfYf+AuBBx3YURdGOTjRu1SogNmATa0OadzON6JtRFi7aKA2eymHse3+NGkVLifx5FZjL/ct4gNMJ1HaJQMNW/IHmIyT04UNFGAh0ch+l+PEpggjg/cp7GLq6giXMQiEBx0x8lME9cQhgD3CL5IvodTWjrCKlrGPeU4FWeHyJwnVjEWUZdwk5nXAxfItp7gZhehyagTwj4p/+YYIG4iwvo8+0peX3WI8yYX5RAH+G5LmI5HfqsQFv9rcAp4h6dBcmdojeEFczYDT1qI3lnADHfRRltveqo0VpLwdLYPgF3PCuseYqx+3QWJCsNX5Ky921UIwP/Z6uXLtZaqa/bmrdnebCU2Sdwg7jKhg1Ys8bYKp1VkgXKEZz40LIX8uX+se6weTIA43SCKQ+UsMxR+dltjQ0zWLPB2DqddZLF4loJcWmZ2Sm0J3U0Do4xTVzmnB2OSme3LYTmDNZsMLZBZ51k7WYC8Ats8ewmsfNry9wnRymDS+LlnH0cVQDxXBDfEU4X6xHGjmdjSJIc4tnXbyvF2tP3q6NLpGY3NvAmlbrG9dS4YZJLIjlntnTW0X84Dhtms+YAYwdJfPjk3Wo9v1kcuT7GM6j5VitSMc0zSlAKpwZ8dCwM/AZk55sMFZrYqpXkMCLletWs3H714NN2b9dd7+7oMvFuuI3wE2OEOGStHcIizD2i+2vzr0D+FGAARenLmDXrT3oAAAAASUVORK5CYII="><b style="color:#ff0000">R</b><b style="color:#ff6000">a</b><b style="color:#ffbf00">i</b><b style="color:#dfff00">n</b><b style="color:#7fff00">b</b><b style="color:#20ff00">o</b><b style="color:#00bf40">w</b><b style="color:#00609f">s</b></div>'
+exports.adminHeader = async function (header) {
+  header.plugins.push({
+    route: '/plugins/rainbows',
+    icon: 'fa-rainbow',
+    name: 'Rainbows'
   })
-  // Image is rainbow-icon.png from:
-  // http://p.yusukekamiyamane.com/
-  // CC-BY
 
-  cb(null, custom_header)
+  return header
+}
+
+exports.composerFormatting = async function (payload) {
+  if (parseInt(settings.get('postsEnabled'), 10) === 1) {
+    payload.options.push({ name: 'rainbows', title: 'Rainbows', className: 'fa fa-rainbow' })
+  }
+
+  return payload
 }
 
 function parse (text) {
@@ -232,8 +239,11 @@ function parse (text) {
         parsed += trimmed.match(/^<[^>]*>/)[0]
         trimmed = trimmed.replace(/^<[^>]*>/, '')
       } else {
-        parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + trimmed.charAt(0) + '</span>'
-        trimmed = trimmed.substr(1)
+        // An html entity such as &amp; is one character.
+        const entity = trimmed.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i)
+        const character = entity ? entity[0] : trimmed.charAt(0)
+        parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + character + '</span>'
+        trimmed = trimmed.substr(character.length)
         offset++
       }
     }
@@ -248,130 +258,139 @@ function parse (text) {
   return text
 }
 
+// The text of a rainbow without its markers and options.
+function contentOf (matchedString) {
+  if (matchedString.startsWith('-=')) {
+    return matchedString.slice(2, -2).replace(/^\([\w\d:,# ]+?\)/, '')
+  }
+
+  return matchedString.slice(2, matchedString.lastIndexOf(']~'))
+}
+
 function remove (content) {
-  let arr
-  while ((arr = regex.exec(content)) !== null) {
-    content = content.replace(arr[0], arr[2])
+  if (!content) return content
+
+  return String(content).replace(regex, contentOf)
+}
+
+const usesColors = text => !!text && String(text).search(regex) !== -1
+
+const enabled = key => parseInt(settings.get(key), 10) === 1
+
+exports.parseRaw = async function (content) {
+  return parse(content)
+}
+
+exports.parseSignature = async function (data) {
+  if (data && data.userData && data.userData.signature) {
+    data.userData.signature = enabled('postsEnabled') ? parse(data.userData.signature) : remove(data.userData.signature)
   }
-  return content
+
+  return data
 }
 
-exports.parseRaw = function (content, cb) {
-  cb(null, parse(content))
-}
+exports.parsePost = async function (data) {
+  const { postData, type } = data
 
-exports.parseSignature = function (data, cb) {
-  if (settings.get('postsEnabled')) {
-    data.userData.signature = parse(data.userData.signature)
-  } else {
-    data.userData.signature = remove(data.userData.signature)
+  if (!postData || !usesColors(postData.content)) return data
+
+  // The source is being asked for, not something to show.
+  if (type === 'markdown') return data
+
+  if (type === 'plaintext') {
+    postData.content = remove(postData.content)
+    return data
   }
-  cb(null, data)
-}
 
-exports.parsePost = function (data, cb) {
-  topics.getTopicField(data.tid, 'cid', function (err, cid) {
-    parsePost(data.postData.uid, cid, data.postData.content, function (err, content) {
-      data.postData.content = content
-      cb(null, data)
-    })
-  })
-}
+  let allowed = enabled('postsEnabled')
 
-function parsePost (uid, cid, content, cb) {
-  if (!settings.get('postsEnabled')) return cb(new Error('Not allowed to post colors.'), remove(content))
-  if (!settings.get('postsModsOnly')) return cb(null, parse(content))
-
-  hasPerms(uid, cid, function (err, hasPerms) {
-    cb(hasPerms ? null : new Error('Not allowed post colors.'), hasPerms ? parse(content) : remove(content))
-  })
-}
-
-exports.parseTopic = function (data, cb) {
-  parseTopicTitle(data.templateData.uid, data.templateData.cid, data.templateData.title, function (err, title) {
-    data.templateData.title = title
-    cb(null, data)
-  })
-}
-
-// Pass back an array of parsed topics only.
-function parseTopics (topicsData, cb) {
-  if (!settings.get('topicsEnabled')) return cb()
-
-  async.map(topicsData, function (topic, next) {
-    topics.getTopicFields(topic.tid, ['cid', 'uid'], function (err, fields) {
-      parseTopicTitle(fields.uid, fields.cid, topic.title, function (err, title) {
-        topic.uid = fields.uid
-        topic.cid = fields.cid
-        topic.title = title
-        next(null, topic)
-      })
-    })
-  }, function (err, topicsData) {
-    cb(null, {topics: topicsData})
-  })
-};
-function parseTopicsAll (topicsData, cb) {
-  if (!settings.get('topicsEnabled')) return cb()
-
-  async.map(topicsData, function (topic, next) {
-    topics.getTopicFields(topic.tid, ['cid', 'uid'], function (err, fields) {
-      parseTopicTitle(fields.uid, fields.cid, topic.title, function (err, title) {
-        topic.title = title
-        next(null, topic)
-      })
-    })
-  }, cb)
-};
-
-function parseTopicTitle (uid, cid, title, cb) {
-  if (!settings.get('topicsEnabled')) return cb(new Error('Not allowed to use colors in topic titles.'), remove(title))
-  if (!settings.get('topicsModsOnly')) return cb(null, parse(title))
-
-  hasPerms(uid, cid, function (err, hasPerms) {
-    cb(hasPerms ? null : new Error('Not allowed to use colors in topic titles.'), hasPerms ? parse(title) : remove(title))
-  })
-}
-
-exports.configGet = function (data, next) {
-  data.rainbows = {}
-  data.rainbows.postsEnabled = parseInt(settings.get('postsEnabled'), 10) === 1
-  data.rainbows.postsModOnly = parseInt(settings.get('postsModOnly'), 10) === 1
-  data.rainbows.tagsEnabled = parseInt(settings.get('tagsEnabled'), 10) === 1
-  data.rainbows.topicsEnabled = parseInt(settings.get('topicsEnabled'), 10) === 1
-  data.rainbows.topicsModsOnly = parseInt(settings.get('topicsModsOnly'), 10) === 1
-  data.rainbows.hueModifier = parseInt(settings.get('hueModifier'), 10) || 0
-  data.rainbows.lumModifier = parseInt(settings.get('lumModifier'), 10) || 40
-
-  next(null, data)
-}
-
-exports.renderHeader = function (data, cb) {
-  data.templateValues.browserTitle = remove(data.templateValues.browserTitle)
-  cb(null, data)
-}
-
-// Doesn't work.
-exports.getTopic = function (data, cb) {
-  // data.topic.title = remove(data.topic.title)
-  cb(null, data)
-}
-
-exports.parseController = function (data, cb) {
-  if (!data) return cb(null, data)
-
-  if (data.templateData && data.templateData.topics) {
-    async.each(data.templateData.topics, function (topic, next) {
-      parseTopicTitle(topic.uid, topic.cid, topic.title, function (err, title) {
-        topic.title = title
-        next()
-      })
-    }, function () {
-      cb(null, data)
-    })
-  } else if (typeof data === 'string') {
-    cb(null, remove(data))
-  } else {
-    cb(null, data)
+  if (allowed && enabled('postsModsOnly')) {
+    const cid = postData.cid || (postData.tid ? await topics.getTopicField(postData.tid, 'cid') : null)
+    allowed = await hasPerms(postData.uid, cid)
   }
+
+  postData.content = allowed ? parse(postData.content) : remove(postData.content)
+
+  return data
+}
+
+async function canColorTitle (uid, cid) {
+  if (!enabled('topicsEnabled')) return false
+  if (!enabled('topicsModsOnly')) return true
+
+  return await hasPerms(uid, cid)
+}
+
+async function colorTopics (tids, uid) {
+  if (!enabled('topicsEnabled') || !tids.length) return []
+
+  tids = await privileges.topics.filterTids('topics:read', tids, uid)
+
+  // Titles come back from NodeBB already escaped.
+  const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title']))
+    .filter(topic => topic && usesColors(topic.title))
+
+  const colored = await Promise.all(topicsData.map(async topic => (
+    await canColorTitle(topic.uid, topic.cid) ? { tid: topic.tid, title: parse(topic.title) } : null
+  )))
+
+  return colored.filter(Boolean)
+}
+
+exports.configGet = async function (data) {
+  data.rainbows = {
+    postsEnabled: enabled('postsEnabled'),
+    postsModsOnly: enabled('postsModsOnly'),
+    tagsEnabled: enabled('tagsEnabled'),
+    topicsEnabled: enabled('topicsEnabled'),
+    topicsModsOnly: enabled('topicsModsOnly'),
+    hueModifier: parseInt(settings.get('hueModifier'), 10) || 0,
+    lumModifier: parseInt(settings.get('lumModifier'), 10) || 40
+  }
+
+  return data
+}
+
+exports.renderHeader = async function (data) {
+  if (data.templateData && data.templateData.browserTitle) {
+    data.templateData.browserTitle = remove(data.templateData.browserTitle)
+  }
+
+  return data
+}
+
+// Pages are built with the markers taken out of topic titles, which are also
+// used in places where html is not allowed (attributes, the browser title).
+// The client then asks for the coloured titles with the colorTopics socket call.
+exports.parseController = async function (data) {
+  const templateData = data && data.templateData
+
+  if (!templateData) return data
+
+  if (Array.isArray(templateData.topics)) {
+    templateData.topics.forEach((topic) => {
+      if (topic && topic.title) topic.title = remove(topic.title)
+    })
+  }
+
+  // Topic page.
+  if (templateData.tid && templateData.title) {
+    templateData.title = remove(templateData.title)
+
+    if (Array.isArray(templateData.breadcrumbs)) {
+      templateData.breadcrumbs.forEach((crumb) => {
+        if (crumb && crumb.text) crumb.text = remove(crumb.text)
+      })
+    }
+
+    // The og:title and similar tags, set by the topic controller.
+    const metaTags = data.res && data.res.locals && data.res.locals.metaTags
+    if (Array.isArray(metaTags)) {
+      metaTags.forEach((tag) => {
+        if (tag && typeof tag.content === 'string') tag.content = remove(tag.content)
+      })
+    }
+  }
+
+  return data
 }

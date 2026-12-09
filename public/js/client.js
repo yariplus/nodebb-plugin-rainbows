@@ -1,246 +1,170 @@
-if (config.rainbows.postsEnabled) {
-  var rainbowModalBody = String() +
-	'<label>Selected Text</label><br>' +
-	'<div class="panel panel-default">' +
-	'<div class="panel-body">' +
-	'<span id="rainbowsPreview"><span>' +
-	'</div></div>' +
+/* globals $, config, socket, ajaxify, bootbox */
 
-	'<label>Add a Color</label><br>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:red;width:20px;height:20px;" data-color="red"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:orange;width:20px;height:20px;" data-color="orange"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:yellow;width:20px;height:20px;" data-color="yellow"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:lime;width:20px;height:20px;" data-color="lime"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:cyan;width:20px;height:20px;" data-color="cyan"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:blue;width:20px;height:20px;" data-color="blue"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:blueviolet;width:20px;height:20px;" data-color="blueviolet"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:violet;width:20px;height:20px;" data-color="violet"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:magenta;width:20px;height:20px;" data-color="magenta"></div></button>' +
+// NodeBB joins plugin scripts into one file, hence the leading semicolon.
+;(function () {
+  'use strict'
 
-	'<button class="btn btn-default color-preset"><div style="background-color:maroon;width:20px;height:20px;" data-color="maroon"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:sienna;width:20px;height:20px;" data-color="sienna"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:olive;width:20px;height:20px;" data-color="olive"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:green;width:20px;height:20px;" data-color="green"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:teal;width:20px;height:20px;" data-color="teal"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:navy;width:20px;height:20px;" data-color="navy"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:purple;width:20px;height:20px;" data-color="purple"></div></button>' +
+  const settings = config.rainbows || {}
 
-	'<button class="btn btn-default color-preset"><div style="background-color:white;width:20px;height:20px;" data-color="white"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:silver;width:20px;height:20px;" data-color="silver"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:gray;width:20px;height:20px;" data-color="gray"></div></button>' +
-	'<button class="btn btn-default color-preset"><div style="background-color:black;width:20px;height:20px;" data-color="black"></div></button>' +
+  const PRESETS = [
+    'red', 'orange', 'yellow', 'lime', 'cyan', 'blue', 'blueviolet', 'violet', 'magenta',
+    'maroon', 'sienna', 'olive', 'green', 'teal', 'navy', 'purple',
+    'white', 'silver', 'gray', 'black'
+  ]
 
-	'<br>' +
-	'<button class="btn btn-default" id="picker-button"><div style="height:20px;">&nbsp;<i class="fa fa-cog"></i>&nbsp;Custom&nbsp;Color&nbsp;</div></button>' +
-	'<button class="btn btn-default" id="color-custom"><div style="background-color:pink;width:20px;height:20px;" data-color="pink"></div></button>' +
+  const EXAMPLE = 'Some Example Text'
 
-	'<br><br>' +
-	'<label>Remove a Color</label><br>' +
-	'<button class="btn btn-default" id="rainbows-remove-one"><div style="height:20px;">&nbsp;<i class="fa fa-minus"></i>&nbsp;One&nbsp;</div></button>' +
-	'<button class="btn btn-default" id="rainbows-remove-all"><div style="height:20px;">&nbsp;<i class="fa fa-minus"></i>&nbsp;All&nbsp;</div></button>'
+  // Composer button and its dialog.
+  if (settings.postsEnabled) {
+    $(window).one('action:composer.loaded', function () {
+      require(['composer/formatting'], function (formatting) {
+        formatting.addButtonDispatch('rainbows', openDialog)
+      })
+    })
+  }
 
-  var rainbowsComposerModal = String() +
-	'<div class="modal fade" tabindex="-1" id="rainbows-modal" role="dialog">' +
-	'<div class="modal-dialog">' +
-	'<div class="modal-content">' +
-	'<div class="modal-header">' +
-	'<button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">&times;</span></button>' +
-	'<h4 class="modal-title">Rainbows</h4>' +
-	'</div>' +
-	'<div class="modal-body">' +
-	rainbowModalBody +
-	'</div>' +
-	'<div class="modal-footer">' +
-	'<button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button>' +
-	'<button type="button" class="btn btn-primary" data-dismiss="modal" id="rainbows-insert">Insert</button>' +
-	'</div>' +
-	'</div><!-- /.modal-content -->' +
-	'</div><!-- /.modal-dialog -->' +
-	'</div>'
+  function openDialog (textarea, selectionStart, selectionEnd) {
+    const selection = $(textarea).val().slice(selectionStart, selectionEnd)
+    const colors = []
 
-  // Composer
-  $('body').append(rainbowsComposerModal)
+    const swatch = color => '<button type="button" class="btn btn-light border p-1 m-1 rainbows-color" data-color="' + color + '" title="' + color + '">' +
+      '<span class="d-block rainbows-swatch" style="background-color:' + color + '"></span></button>'
 
-  $('#rainbows-insert').on('click', function (e) {
-    require(['composer/controls', 'composer/preview'], function (controls, preview) {
-      const selectionStart = $('#rainbowsPreview').data('start')
-      const selectionEnd = $('#rainbowsPreview').data('end')
-      const textarea = $('#rainbowsPreview').data('el')
+    const $body = $(
+      '<div class="rainbows-dialog">' +
+        '<label class="form-label">Preview</label>' +
+        '<div class="card card-body mb-3 rainbows-preview"></div>' +
+        '<label class="form-label">Add a Color</label>' +
+        '<div class="mb-2">' + PRESETS.map(swatch).join('') + '</div>' +
+        '<div class="d-flex align-items-center gap-2 mb-3">' +
+          '<input type="color" class="form-control form-control-color rainbows-custom" value="#ff69b4" title="Custom color">' +
+          '<button type="button" class="btn btn-light border rainbows-add-custom"><i class="fa fa-plus"></i> Add Custom Color</button>' +
+        '</div>' +
+        '<label class="form-label">Remove a Color</label>' +
+        '<div>' +
+          '<button type="button" class="btn btn-light border me-1 rainbows-remove-one"><i class="fa fa-minus"></i> One</button>' +
+          '<button type="button" class="btn btn-light border rainbows-remove-all"><i class="fa fa-minus"></i> All</button>' +
+        '</div>' +
+      '</div>'
+    )
 
-      let colors = $('#rainbowsPreview').data('colors') || ''
-      if (colors) colors = `(${colors})`
+    const options = () => (colors.length ? '(' + colors.join(',') + ')' : '')
 
-      if (selectionStart === selectionEnd) {
-        controls.insertIntoTextarea(textarea, '~[Some Example Text]~' + colors)
-        controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 19)
-      } else {
-        controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + colors)
-        controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
+    function preview () {
+      // The server escapes the text before colouring it.
+      socket.emit('plugins.rainbows.colorPost', '~[' + (selection || EXAMPLE) + ']~' + options(), function (err, html) {
+        if (err) return console.error(err)
+        $body.find('.rainbows-preview').html(html)
+      })
+    }
+
+    $body.on('click', '.rainbows-color', function () {
+      colors.push($(this).attr('data-color'))
+      preview()
+    })
+    $body.on('click', '.rainbows-add-custom', function () {
+      colors.push($body.find('.rainbows-custom').val())
+      preview()
+    })
+    $body.on('click', '.rainbows-remove-one', function () {
+      colors.pop()
+      preview()
+    })
+    $body.on('click', '.rainbows-remove-all', function () {
+      colors.length = 0
+      preview()
+    })
+
+    function insert () {
+      require(['composer/controls', 'composer/preview'], function (controls, composerPreview) {
+        if (selectionStart === selectionEnd) {
+          controls.insertIntoTextarea(textarea, '~[' + EXAMPLE + ']~' + options())
+          controls.updateTextareaSelection(textarea, selectionStart + 2, selectionStart + 2 + EXAMPLE.length)
+        } else {
+          controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + options())
+          controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
+        }
+
+        composerPreview.render($(textarea).parents('[component="composer"]'))
+      })
+    }
+
+    bootbox.dialog({
+      title: 'Rainbows',
+      message: $body,
+      className: 'rainbows-modal',
+      buttons: {
+        cancel: { label: 'Cancel', className: 'btn-link' },
+        insert: { label: 'Insert', className: 'btn-primary', callback: insert }
       }
-
-      preview.render($(textarea).parent().parent().parent())
     })
-  })
 
-  require(['composer'], function (composer) {
-    composer.addButton('rainbows', function (textarea, selectionStart, selectionEnd) {
-      $('#rainbows-modal').modal()
-      $('#rainbowsPreview').data('selection', $(textarea).val().slice(selectionStart, selectionEnd) || 'Some Example Text')
-      $('#rainbowsPreview').data('colors', null)
-      $('#rainbowsPreview').data('el', textarea)
-      $('#rainbowsPreview').data('start', selectionStart)
-      $('#rainbowsPreview').data('end', selectionEnd)
-      rainbowsPreview()
-    })
-  })
+    preview()
+  }
 
-  rainbowsModalEvents()
+  // Tags get a colour derived from their first letters.
+  if (settings.tagsEnabled) {
+    const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+    const index = (tag, i) => {
+      const at = LETTERS.indexOf((tag.charAt(i) || 'm').toLowerCase())
+      return at === -1 ? 12 : at
+    }
 
-  $(window).on('action:ajaxify.contentLoaded', function (e, data) {
-    if (data.tpl.slice(0, 5) === 'admin') return
-
-    if (config.rainbows.tagsEnabled) {
-      var letters = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z']
+    const colorTags = function () {
+      if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
       $('[data-tag], .tag').each(function () {
-        var $tag = $(this)
-        var tag = $tag.attr('data-tag') || $tag.text()
-        var x = tag.charAt(0) || 'm'
-        var y = tag.charAt(1) || 'm'
-        var z = tag.charAt(2) || 'm'
-        x = x.toLowerCase()
-        y = y.toLowerCase()
-        z = z.toLowerCase()
-        x = letters.indexOf(x)
-        y = letters.indexOf(y)
-        z = letters.indexOf(z)
-        x = x === -1 ? 12 : x
-        y = y === -1 ? 12 : y
-        z = z === -1 ? 12 : z
-        var hue = (x * 14 + z * 28 + config.rainbows.hueModifier) % 360
-        var sat = 100 - z
-        var lum = 95 - y / 6 - (config.rainbows.lumModifier > 80 || config.rainbows.lumModifier < 0 ? 40 : config.rainbows.lumModifier)
-        var color = 'hsl(' + hue + ',' + sat + '%,' + lum + '%)'
-        $tag.css('color', color)
+        const $tag = $(this)
+        const tag = String($tag.attr('data-tag') || $tag.text())
+        const x = index(tag, 0)
+        const y = index(tag, 1)
+        const z = index(tag, 2)
+        const lumModifier = settings.lumModifier > 80 || settings.lumModifier < 0 ? 40 : settings.lumModifier
+        const hue = (x * 14 + z * 28 + settings.hueModifier) % 360
+        const sat = 100 - z
+        const lum = 95 - y / 6 - lumModifier
+
+        $tag.css('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)')
       })
     }
-  })
 
-  function getRandomColorStyle () {
-    var	hue = Math.round(Math.random() * 360) + config.rainbows.hueModifier
-    var	sat = Math.round(90 - Math.random() * 20)
-    var	lum = Math.round(90 - Math.random() * 20)
-
-    hue = hue > 360 ? hue - 360 : hue
-
-    return 'hsl(' + hue + ',' + sat + '%,' + lum + '%)'
+    $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
   }
 
-  function rainbowsModalEvents () {
-    require(['vendor/colorpicker/colorpicker'], function () {
-      $('#picker-button').ColorPicker({
-        onBeforeShow: function () {
-          $(this).ColorPickerSetColor($('#color-custom').find('div').first().css('background-color'))
-        },
-        onChange: function (hsb, hex, rgb) {
-          $('#color-custom').find('div').first().css('background-color', '#' + hex).data('color', '#' + hex)
-        }
-      })
-    })
+  // Topic titles are sent without colours, see parseController in library.js.
+  if (settings.topicsEnabled) {
+    const colorTopics = function (tids, apply) {
+      tids = tids.filter(Boolean)
+      if (!tids.length) return
 
-    $('.color-preset, #color-custom').on('click', function () {
-      if (!$('#rainbowsPreview').data('colors')) {
-        $('#rainbowsPreview').data('colors', $(this).find('div').data('color'))
-      } else {
-        $('#rainbowsPreview').data('colors', $('#rainbowsPreview').data('colors') + ',' + $(this).find('div').data('color'))
-      }
-      rainbowsPreview()
-    })
-
-    $('#rainbows-remove-one').on('click', function () {
-      let colors = $('#rainbowsPreview').data('colors')
-      let clip = colors ? colors.lastIndexOf(',') : false
-
-      if (colors && ~clip) {
-        $('#rainbowsPreview').data('colors', colors.slice(0, clip))
-      } else {
-        $('#rainbowsPreview').data('colors', null)
-      }
-      rainbowsPreview()
-    })
-
-    $('#rainbows-remove-all').on('click', function () {
-      $('#rainbowsPreview').data('colors', null)
-      rainbowsPreview()
-    })
-  }
-
-  function rainbowsPreview () {
-    require(['composer'], function (composer) {
-      socket.emit('plugins.rainbows.colorPost', '~[' + $('#rainbowsPreview').data('selection') + ']~(' + ($('#rainbowsPreview').data('colors') || '') + ')', function (err, data) {
-        if (err) console.log(err)
-        $('#rainbowsPreview').html(data)
-      })
-    })
-  }
-}
-
-if (config.rainbows.navbarEnabled) {
-  $(window).on('action:ajaxify.end', function (event, data) {
-    $('[component="navbar"]').css('background-color', getRandomColorStyle())
-  })
-}
-
-if (config.rainbows.topicsEnabled) {
-  $(window).on('action:posts.edited', function (ev, data) {
-    if (data.topic.oldTitle) {
-      var title = $('<i>').append(data.topic.title).text()
-      socket.emit('plugins.rainbows.colorTopic', {uid: data.topic.uid, cid: data.topic.cid, title: title}, function (err, title) {
-        $('[component="topic/title"]').html(title)
-        $('[component="breadcrumb/current"]').html(title)
+      socket.emit('plugins.rainbows.colorTopics', { tids: tids }, function (err, result) {
+        if (err || !result || !Array.isArray(result.topics)) return
+        result.topics.forEach(apply)
       })
     }
-  })
 
-  $(window).on('action:categories.new_topic.loaded', function () {
-  })
+    // Topic lists: category, recent, popular, unread, tags, and more loaded by scrolling.
+    $(window).on('action:topics.loaded', function (ev, data) {
+      const topics = (data && data.topics) || []
 
-  $(window).on('action:topic.loaded', function () {
-    var title = $('<i>').append(ajaxify.data.title).text()
-    socket.emit('plugins.rainbows.colorTopic', {uid: ajaxify.data.uid, cid: ajaxify.data.cid, title: title}, function (err, title) {
-      $('[component="topic/title"]').html(title)
-      $('[component="breadcrumb/current"]').html(title)
-    })
-  })
-
-  $(window).on('action:topics.loaded', function (ev, data) {
-    socket.emit('plugins.rainbows.colorTopics', data, function (err, result) {
-      result.topics.forEach(function (topic) {
-        $('[data-tid="' + topic.tid + '"] [itemprop="url"]').html(topic.title)
+      colorTopics(topics.map(topic => topic && topic.tid), function (topic) {
+        $('[component="category/topic"][data-tid="' + topic.tid + '"] [component="topic/header"] a').html(topic.title)
       })
     })
-  })
-}
 
-// TODO
-// Recent Cards
-$(window).on('action:ajaxify.end', function () {
-  var regex = /-=((?:\([^\)]*\))?)([^\0]*?)=-/g
-  var parse = config.rainbows.topicsEnabled && !config.rainbows.topicsModsOnly
-  $('.category-info > a > h4').each(function () {
-    var that = $(this)
-    var text = $(this).text()
-    var html = $(this).html()
-    if (text.match(regex)) {
-      if (parse) {
-        socket.emit('plugins.rainbows.colorTopic', {uid: -2, title: html}, function (err, html) {
-          that.html(html)
-        })
-      } else {
-        socket.emit('plugins.rainbows.colorTopic', {uid: -1, title: text}, function (err, text) {
-          that.text(text)
-        })
-      }
+    // Topic page, and again after its title is edited.
+    const colorTopicPage = function () {
+      if (!ajaxify.data || !ajaxify.data.tid || ajaxify.data.template.name !== 'topic') return
+
+      colorTopics([ajaxify.data.tid], function (topic) {
+        if (String(topic.tid) !== String(ajaxify.data.tid)) return
+        $('[component="topic/title"]').html(topic.title)
+      })
     }
-  })
-})
+
+    $(window).on('action:topic.loaded', colorTopicPage)
+    $(window).on('action:posts.edited', function (ev, data) {
+      if (data && data.topic) setTimeout(colorTopicPage, 250)
+    })
+  }
+}())
