@@ -14,60 +14,62 @@ Install the usual way, either using the ACP "Extend=>Plugins" page or using npm 
 
 ## Usage
 
-Surround text with "-= =-" to make rainbows, in posts, signatures and topic titles.
+Surround text with `-=` and `=-` to make a rainbow. This works in posts, signatures and topic titles.
 
-`-=Rainbow Text=-`
+    -=Rainbow Text=-
 
-Add options with parenthesis like so:
+There is a second form, `~[` and `]~`, which the composer button inserts. It does the same thing.
 
-`-=(red,yellow,blue,range:3)Rainbow Text=-`
+    ~[Rainbow Text]~
 
-Options include:
+### Options
 
-- Any CSS valid color  
-  - Adds that color to the spectrum used in the rainbow.  
-- range:{number}  
-   - Repeats the spectrum after {number} characters, instead of stretching it over the whole text.  
-- bg:{color}  
-   - Puts a background color {color} behind the text.  
-- theme:{name}  
-   - Uses the theme {name} to make the rainbow. Themes are created in the ACP.
+Options go in parentheses, separated by commas. With `-= =-` they come first, with `~[ ]~` they come last:
+
+    -=(red,yellow,blue,range:3)Rainbow Text=-
+    ~[Rainbow Text]~(red,yellow,blue,range:3)
+
+| Option | What it does |
+| --- | --- |
+| A color | Adds that color to the rainbow. Any CSS color name or hex code such as `#ff69b4`. With no colors, the full rainbow is used. |
+| `range:{number}` | Repeats the colors every `{number}` characters instead of stretching them over the whole text. |
+| `bg:{color}` | Puts the background color `{color}` behind the text. |
+| `theme:{name}` | Uses the colors and options saved as the theme `{name}`. |
 
 ### Examples
 
-Normal Rainbows:
+A plain rainbow:
 
-> `-=Smile! With the power of smiles, the world becomes connected.=-`
-> 
-> ![](http://puu.sh/jnq17/3c39a1dcb6.png)
+    -=Smile! With the power of smiles, the world becomes connected.=-
 
-Multi-line with options:
+Several lines, with colors that repeat every 12 characters:
 
-> `-=(blue,lightblue,blue,range:12)If you can keep your head when all about you`  
-> `Are losing theirs and blaming it on you,`  
-> `If you can trust yourself when all men doubt you,`  
-> `But make allowance for their doubting too;=-`  
-> 
-> ![](http://puu.sh/jnqzE/3e8cfceae3.png)
+    -=(blue,lightblue,blue,range:12)If you can keep your head when all about you
+    Are losing theirs and blaming it on you,
+    If you can trust yourself when all men doubt you,
+    But make allowance for their doubting too;=-
 
-Multi-line with theme and embed link:
+A theme, with a link in the middle. Links, images and embeds inside a rainbow keep working, and the colors carry on after them:
 
-> `-=(theme:flutter)Here is a video in the middle of the rainbow`  
-> `https://youtu.be/ukCYa6BbyYA`  
-> `and the rainbow continues after...=-`  
->
-> ![](http://puu.sh/jnqLH/90e45eb1e4.jpg)
+    -=(theme:flutter)Here is a video in the middle of the rainbow
+    https://youtu.be/ukCYa6BbyYA
+    and the rainbow continues after...=-
 
-## ACP and Themes
+A colored topic title. Put the markers in the title when you write the topic:
 
-Themes are created on the plugin's ACP page, under **Plugins > Rainbows**. Each theme has a name and a list of colors. The page also sets where rainbows are allowed (posts, topic titles and tags) and whether they are limited to moderators.
+    -=Welcome to the forum=- please read the rules
 
-The screenshots below are from an older version.
+## Settings and Themes
 
-![](http://puu.sh/jnpTq/ac28a76c8e.png)
+The plugin's settings are in the ACP under **Plugins > Rainbows**.
 
-## Composer GUI
+- **Posts**: turn rainbows in posts and signatures on or off, and limit them to moderators.
+- **Topic titles**: turn colored titles on or off, and limit them to moderators.
+- **Tags**: give each tag its own color, made from its name. The hue and brightness settings adjust those colors.
+- **Themes**: a theme has a name and a list of options, written the same way as in a post, for example `pink,white,pink,range:6`. Use it with `theme:{name}`.
 
-A rainbow button is added to the composer's formatting bar. It opens a dialog where you pick colors from a set of swatches or a color picker and see a live preview, then inserts the rainbow around the selected text.
+Where rainbows are turned off, or the author is not allowed to use them, the markers are removed and the text is shown plain.
 
-![](http://puu.sh/jGRp0/a8478537f9.png)
+## Composer Button
+
+A rainbow button is added to the composer's formatting bar. It opens a dialog where you pick colors from a set of swatches or a color picker and see a live preview. It then puts the rainbow around the selected text.
