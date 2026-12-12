@@ -322,22 +322,42 @@ async function canColorTitle (uid, cid) {
   return await hasPerms(uid, cid)
 }
 
+// The coloured html of a topic's title, or null when it has no colours or its
+// author may not use them. NodeBB stores and returns titles as typed and its
+// templates escape them. This is inserted as html, so escape the title first.
+async function coloredTitle (topic) {
+  if (!topic || !usesColors(topic.title)) return null
+  if (!(await canColorTitle(topic.uid, topic.cid))) return null
+
+  return parse(validator.escape(String(topic.title)))
+}
+
 async function colorTopics (tids, uid) {
   if (!enabled('topicsEnabled') || !tids.length) return []
 
   tids = await privileges.topics.filterTids('topics:read', tids, uid)
 
-  // NodeBB stores and returns titles as typed, and its templates escape them.
-  // The client inserts what this returns as html, so escape the title first.
   const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title']))
     .filter(topic => topic && usesColors(topic.title))
 
-  const colored = await Promise.all(topicsData.map(async topic => (
-    await canColorTitle(topic.uid, topic.cid) ? { tid: topic.tid, title: parse(validator.escape(String(topic.title))) } : null
-  )))
+  const colored = await Promise.all(topicsData.map(async (topic) => {
+    const title = await coloredTitle(topic)
+    return title ? { tid: topic.tid, title } : null
+  }))
 
   return colored.filter(Boolean)
 }
+
+// Puts the coloured titles in place as soon as the page's content is parsed,
+// before the browser paints it and long before the forum's scripts load.
+// applyTitles in public/js/client.js does the same after that.
+const coldLoadScript = '<script>(function(){' +
+  'var d=window._ajaxifyData;if(!d)return;' +
+  'function put(s,h){document.querySelectorAll(s).forEach(function(e){e.innerHTML=h})}' +
+  'if(d.rainbowTitle)put(\'[component="topic/title"]\',d.rainbowTitle);' +
+  '(d.topics||[]).forEach(function(t){' +
+  'if(t&&t.rainbowTitle)put(\'[component="category/topic"][data-tid="\'+parseInt(t.tid,10)+\'"] [component="topic/header"] a\',t.rainbowTitle)' +
+  '})})()</script>'
 
 exports.configGet = async function (data) {
   data.rainbows = {
@@ -363,21 +383,30 @@ exports.renderHeader = async function (data) {
 
 // Pages are built with the markers taken out of topic titles, which are also
 // used in places where html is not allowed (attributes, the browser title).
-// The client then asks for the coloured titles with the colorTopics socket call.
+// The coloured html goes along as rainbowTitle, null when there is none, and
+// the client puts it in place: see coldLoadScript and public/js/client.js.
 exports.parseController = async function (data) {
   const templateData = data && data.templateData
 
   if (!templateData) return data
 
+  let colored = false
+
   if (Array.isArray(templateData.topics)) {
-    templateData.topics.forEach((topic) => {
-      if (topic && topic.title) topic.title = remove(topic.title)
-    })
+    await Promise.all(templateData.topics.map(async (topic) => {
+      if (!topic || !topic.title) return
+
+      topic.rainbowTitle = await coloredTitle(topic)
+      topic.title = remove(topic.title)
+      colored = colored || !!topic.rainbowTitle
+    }))
   }
 
   // Topic page.
   if (templateData.tid && templateData.title) {
+    templateData.rainbowTitle = await coloredTitle(templateData)
     templateData.title = remove(templateData.title)
+    colored = colored || !!templateData.rainbowTitle
 
     if (Array.isArray(templateData.breadcrumbs)) {
       templateData.breadcrumbs.forEach((crumb) => {
@@ -392,6 +421,11 @@ exports.parseController = async function (data) {
         if (tag && typeof tag.content === 'string') tag.content = remove(tag.content)
       })
     }
+  }
+
+  // A full page load, not a request for the page's data.
+  if (colored && data.res && data.res.locals && !data.res.locals.isAPI) {
+    data.res.locals.preFooter = (data.res.locals.preFooter || '') + coldLoadScript
   }
 
   return data

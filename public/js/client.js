@@ -131,8 +131,13 @@
     $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
   }
 
-  // Topic titles are sent without colours, see parseController in library.js.
+  // Topic titles are sent without colours, with the coloured html beside them
+  // as rainbowTitle: see parseController in library.js. A topic that did not
+  // come through it has no rainbowTitle at all, and is asked for by socket.
   if (settings.topicsEnabled) {
+    const listSelector = tid => '[component="category/topic"][data-tid="' + parseInt(tid, 10) + '"] [component="topic/header"] a'
+    const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
+
     const colorTopics = function (tids, apply) {
       tids = tids.filter(Boolean)
       if (!tids.length) return
@@ -143,18 +148,26 @@
       })
     }
 
-    // Topic lists: category, recent, popular, unread, tags, and more loaded by scrolling.
-    $(window).on('action:topics.loaded', function (ev, data) {
-      const topics = (data && data.topics) || []
+    // Puts the coloured titles that came with the topics in place, and
+    // returns the tids of the topics that came without any.
+    const applyTitles = function (topics) {
+      const unknown = []
 
-      colorTopics(topics.map(topic => topic && topic.tid), function (topic) {
-        $('[component="category/topic"][data-tid="' + topic.tid + '"] [component="topic/header"] a').html(topic.title)
+      ;(topics || []).forEach(function (topic) {
+        if (!topic) return
+        if (topic.rainbowTitle === undefined) return unknown.push(topic.tid)
+        if (topic.rainbowTitle) $(listSelector(topic.tid)).html(topic.rainbowTitle)
       })
-    })
 
-    // Topic page, and again after its title is edited.
-    const colorTopicPage = function () {
-      if (!ajaxify.data || !ajaxify.data.tid || ajaxify.data.template.name !== 'topic') return
+      return unknown
+    }
+
+    const applyTopicPage = function () {
+      if (onTopicPage() && ajaxify.data.rainbowTitle) $('[component="topic/title"]').html(ajaxify.data.rainbowTitle)
+    }
+
+    const askTopicPage = function () {
+      if (!onTopicPage()) return
 
       colorTopics([ajaxify.data.tid], function (topic) {
         if (String(topic.tid) !== String(ajaxify.data.tid)) return
@@ -162,9 +175,28 @@
       })
     }
 
-    $(window).on('action:topic.loaded', colorTopicPage)
+    // Fired as soon as a page's content is in the document, before it is shown.
+    $(window).on('action:ajaxify.contentLoaded', function () {
+      if (!ajaxify.data) return
+      applyTitles(ajaxify.data.topics)
+      applyTopicPage()
+    })
+
+    // Topic lists, and more of them loaded by scrolling.
+    $(window).on('action:topics.loaded', function (ev, data) {
+      colorTopics(applyTitles(data && data.topics), function (topic) {
+        $(listSelector(topic.tid)).html(topic.title)
+      })
+    })
+
+    $(window).on('action:topic.loaded', function () {
+      if (onTopicPage() && ajaxify.data.rainbowTitle === undefined) return askTopicPage()
+      applyTopicPage()
+    })
+
+    // The title may have been edited, so ask for it again.
     $(window).on('action:posts.edited', function (ev, data) {
-      if (data && data.topic) setTimeout(colorTopicPage, 250)
+      if (data && data.topic) setTimeout(askTopicPage, 250)
     })
   }
 }())
