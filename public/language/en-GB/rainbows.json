@@ -1,0 +1,14 @@
+{
+	"rainbows": "Rainbows",
+	"preview": "Preview",
+	"example-text": "Some Example Text",
+	"theme": "Theme",
+	"no-theme": "None",
+	"add-color": "Add a Colour",
+	"custom-color": "Custom colour",
+	"add-custom-color": "Add Custom Colour",
+	"remove-color": "Remove a Colour",
+	"remove-one": "One",
+	"remove-all": "All",
+	"insert": "Insert"
+}

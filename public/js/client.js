@@ -12,11 +12,12 @@
     'white', 'silver', 'gray', 'black'
   ]
 
-  const EXAMPLE = 'Some Example Text'
+  const escapeHtml = text => $('<div>').text(text).html()
 
   // Composer button and its dialog.
   if (settings.postsEnabled) {
-    $(window).one('action:composer.loaded', function () {
+    // The pop-up composer fires the first of these, the full-page one the second.
+    $(window).one('action:composer.loaded action:composer.enhanced', function () {
       require(['composer/formatting'], function (formatting) {
         formatting.addButtonDispatch('rainbows', openDialog)
       })
@@ -24,82 +25,117 @@
   }
 
   function openDialog (textarea, selectionStart, selectionEnd) {
+    require(['translator'], function (translator) {
+      translator.translate('[[rainbows:example-text]]').then(function (example) {
+        buildDialog(translator, example, textarea, selectionStart, selectionEnd)
+      })
+    })
+  }
+
+  function buildDialog (translator, example, textarea, selectionStart, selectionEnd) {
     const selection = $(textarea).val().slice(selectionStart, selectionEnd)
     const colors = []
+    const themes = Array.isArray(settings.themes) ? settings.themes : []
+    let theme = ''
 
     const swatch = color => '<button type="button" class="btn btn-light border p-1 m-1 rainbows-color" data-color="' + color + '" title="' + color + '">' +
       '<span class="d-block rainbows-swatch" style="background-color:' + color + '"></span></button>'
 
-    const $body = $(
+    const themePicker = themes.length ?
+      '<label class="form-label" for="rainbows-theme">[[rainbows:theme]]</label>' +
+      '<select class="form-select mb-3 rainbows-theme" id="rainbows-theme">' +
+        '<option value="">[[rainbows:no-theme]]</option>' +
+        themes.map(name => '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>').join('') +
+      '</select>' :
+      ''
+
+    const html =
       '<div class="rainbows-dialog">' +
-        '<label class="form-label">Preview</label>' +
+        '<label class="form-label">[[rainbows:preview]]</label>' +
         '<div class="card card-body mb-3 rainbows-preview"></div>' +
-        '<label class="form-label">Add a Color</label>' +
+        themePicker +
+        '<label class="form-label">[[rainbows:add-color]]</label>' +
         '<div class="mb-2">' + PRESETS.map(swatch).join('') + '</div>' +
         '<div class="d-flex align-items-center gap-2 mb-3">' +
-          '<input type="color" class="form-control form-control-color rainbows-custom" value="#ff69b4" title="Custom color">' +
-          '<button type="button" class="btn btn-light border rainbows-add-custom"><i class="fa fa-plus"></i> Add Custom Color</button>' +
+          '<input type="color" class="form-control form-control-color rainbows-custom" value="#ff69b4" title="[[rainbows:custom-color]]">' +
+          '<button type="button" class="btn btn-light border rainbows-add-custom"><i class="fa fa-plus"></i> [[rainbows:add-custom-color]]</button>' +
         '</div>' +
-        '<label class="form-label">Remove a Color</label>' +
+        '<label class="form-label">[[rainbows:remove-color]]</label>' +
         '<div>' +
-          '<button type="button" class="btn btn-light border me-1 rainbows-remove-one"><i class="fa fa-minus"></i> One</button>' +
-          '<button type="button" class="btn btn-light border rainbows-remove-all"><i class="fa fa-minus"></i> All</button>' +
+          '<button type="button" class="btn btn-light border me-1 rainbows-remove-one"><i class="fa fa-minus"></i> [[rainbows:remove-one]]</button>' +
+          '<button type="button" class="btn btn-light border rainbows-remove-all"><i class="fa fa-minus"></i> [[rainbows:remove-all]]</button>' +
         '</div>' +
       '</div>'
-    )
 
-    const options = () => (colors.length ? '(' + colors.join(',') + ')' : '')
-
-    function preview () {
-      // The server escapes the text before colouring it.
-      socket.emit('plugins.rainbows.colorPost', '~[' + (selection || EXAMPLE) + ']~' + options(), function (err, html) {
-        if (err) return console.error(err)
-        $body.find('.rainbows-preview').html(html)
-      })
+    // A theme's colours come first, the colours picked here are added to them.
+    const options = () => {
+      const all = (theme ? ['theme:' + theme] : []).concat(colors)
+      return all.length ? '(' + all.join(',') + ')' : ''
     }
 
-    $body.on('click', '.rainbows-color', function () {
-      colors.push($(this).attr('data-color'))
-      preview()
-    })
-    $body.on('click', '.rainbows-add-custom', function () {
-      colors.push($body.find('.rainbows-custom').val())
-      preview()
-    })
-    $body.on('click', '.rainbows-remove-one', function () {
-      colors.pop()
-      preview()
-    })
-    $body.on('click', '.rainbows-remove-all', function () {
-      colors.length = 0
-      preview()
-    })
+    Promise.all([
+      translator.translate(html),
+      translator.translate('[[rainbows:rainbows]]'),
+      translator.translate('[[modules:bootbox.cancel]]'),
+      translator.translate('[[rainbows:insert]]')
+    ]).then(function (translated) {
+      const $body = $(translated[0])
 
-    function insert () {
-      require(['composer/controls', 'composer/preview'], function (controls, composerPreview) {
-        if (selectionStart === selectionEnd) {
-          controls.insertIntoTextarea(textarea, '~[' + EXAMPLE + ']~' + options())
-          controls.updateTextareaSelection(textarea, selectionStart + 2, selectionStart + 2 + EXAMPLE.length)
-        } else {
-          controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + options())
-          controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
-        }
-
-        composerPreview.render($(textarea).parents('[component="composer"]'))
-      })
-    }
-
-    bootbox.dialog({
-      title: 'Rainbows',
-      message: $body,
-      className: 'rainbows-modal',
-      buttons: {
-        cancel: { label: 'Cancel', className: 'btn-link' },
-        insert: { label: 'Insert', className: 'btn-primary', callback: insert }
+      function preview () {
+        // The server escapes the text before colouring it.
+        socket.emit('plugins.rainbows.colorPost', '~[' + (selection || example) + ']~' + options(), function (err, html) {
+          if (err) return console.error(err)
+          $body.find('.rainbows-preview').html(html)
+        })
       }
-    })
 
-    preview()
+      $body.on('change', '.rainbows-theme', function () {
+        theme = $(this).val()
+        preview()
+      })
+      $body.on('click', '.rainbows-color', function () {
+        colors.push($(this).attr('data-color'))
+        preview()
+      })
+      $body.on('click', '.rainbows-add-custom', function () {
+        colors.push($body.find('.rainbows-custom').val())
+        preview()
+      })
+      $body.on('click', '.rainbows-remove-one', function () {
+        colors.pop()
+        preview()
+      })
+      $body.on('click', '.rainbows-remove-all', function () {
+        colors.length = 0
+        preview()
+      })
+
+      function insert () {
+        require(['composer/controls', 'composer/preview'], function (controls, composerPreview) {
+          if (selectionStart === selectionEnd) {
+            controls.insertIntoTextarea(textarea, '~[' + example + ']~' + options())
+            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionStart + 2 + example.length)
+          } else {
+            controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + options())
+            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
+          }
+
+          composerPreview.render($(textarea).parents('[component="composer"]'))
+        })
+      }
+
+      bootbox.dialog({
+        title: translated[1],
+        message: $body,
+        className: 'rainbows-modal',
+        buttons: {
+          cancel: { label: translated[2], className: 'btn-link' },
+          insert: { label: translated[3], className: 'btn-primary', callback: insert }
+        }
+      })
+
+      preview()
+    })
   }
 
   // Tags get a colour derived from their first letters.
