@@ -381,7 +381,26 @@ exports.renderHeader = async function (data) {
   return data
 }
 
-// Pages are built with the markers taken out of topic titles, which are also
+// Takes the markers out of every topic title left in a page's data: any
+// object with a tid and a title, and any `topic` object with a title.
+function stripTitles (node, depth, isTopic) {
+  if (!node || typeof node !== 'object' || depth > 8) return
+
+  if (Array.isArray(node)) {
+    node.forEach(item => stripTitles(item, depth + 1, isTopic))
+    return
+  }
+
+  if (typeof node.title === 'string' && (node.tid || isTopic) && usesColors(node.title)) {
+    node.title = remove(node.title)
+  }
+
+  Object.keys(node).forEach((key) => {
+    if (node[key] && typeof node[key] === 'object') stripTitles(node[key], depth + 1, key === 'topic')
+  })
+}
+
+// Runs for every page. Pages are built with the markers taken out of topic titles, which are also
 // used in places where html is not allowed (attributes, the browser title).
 // The coloured html goes along as rainbowTitle, null when there is none, and
 // the client puts it in place: see coldLoadScript and public/js/client.js.
@@ -422,6 +441,10 @@ exports.parseController = async function (data) {
       })
     }
   }
+
+  // Titles also show up in teasers, profiles, search results and more. Those
+  // are not coloured, but must not show the markers either.
+  stripTitles(templateData, 0)
 
   // A full page load, not a request for the page's data.
   if (colored && data.res && data.res.locals && !data.res.locals.isAPI) {
