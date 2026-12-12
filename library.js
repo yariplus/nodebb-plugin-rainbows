@@ -11,6 +11,7 @@ const Settings = NodeBB('./src/settings')
 const SocketAdmin = NodeBB('./src/socket.io/admin')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
 const routeHelpers = NodeBB('./src/routes/helpers')
+const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
 
@@ -326,12 +327,13 @@ async function colorTopics (tids, uid) {
 
   tids = await privileges.topics.filterTids('topics:read', tids, uid)
 
-  // Titles come back from NodeBB already escaped.
+  // NodeBB stores and returns titles as typed, and its templates escape them.
+  // The client inserts what this returns as html, so escape the title first.
   const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title']))
     .filter(topic => topic && usesColors(topic.title))
 
   const colored = await Promise.all(topicsData.map(async topic => (
-    await canColorTitle(topic.uid, topic.cid) ? { tid: topic.tid, title: parse(topic.title) } : null
+    await canColorTitle(topic.uid, topic.cid) ? { tid: topic.tid, title: parse(validator.escape(String(topic.title))) } : null
   )))
 
   return colored.filter(Boolean)
