@@ -144,6 +144,41 @@ exports.composerFormatting = async function (payload) {
   return payload
 }
 
+// Splits a rainbow's content into html to pass through and the characters to
+// colour. A character is what a reader sees as one: an emoji, a letter with
+// its accents, or an html entity such as &amp;.
+const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+function tokenize (content) {
+  const tokens = []
+  let rest = content
+
+  while (rest.length) {
+    let match
+
+    if ((match = rest.match(/^(?:\r\n|\n|\r)/))) {
+      tokens.push({ type: 'html', text: '<br>' })
+    } else if ((match = rest.match(/^[ \t]/))) {
+      tokens.push({ type: 'html', text: ' ' })
+    } else if ((match = rest.match(/^<\/p><p>/))) {
+      tokens.push({ type: 'html', text: '<br /><br />' })
+    } else if ((match = rest.match(/^<[^>]*>/))) {
+      tokens.push({ type: 'html', text: match[0] })
+    } else if ((match = rest.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i))) {
+      tokens.push({ type: 'character', text: match[0] })
+    } else {
+      // Only the start of the text is looked at, a tag or entity may follow.
+      const { segment } = segmenter.segment(rest.slice(0, 64))[Symbol.iterator]().next().value
+      match = [segment]
+      tokens.push({ type: 'character', text: segment })
+    }
+
+    rest = rest.slice(match[0].length)
+  }
+
+  return tokens
+}
+
 function parse (text) {
   if (!text) return text
 
@@ -157,7 +192,6 @@ function parse (text) {
     let matchedParts
     let matchedContent
     let matchedOptions
-    let unsafe = false
     let characters
 
     let options = {
@@ -168,7 +202,6 @@ function parse (text) {
     }
 
     if (matchedString.match(/^-=/)) {
-      unsafe = true
       matchedParts = matchedString.slice(2, matchedString.length - 2)
       matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?(.*)$/m)
       matchedContent = matchedParts[2]
@@ -190,7 +223,9 @@ function parse (text) {
       })
     }
 
-    characters = matchedContent.replace(/<[^>]*>/gm, '').replace(/(\r\n|\n|\r| |\t)*/gm, '').length
+    const tokens = tokenize(matchedContent)
+
+    characters = tokens.filter(token => token.type === 'character').length
 
     if (!characters) return
 
@@ -222,32 +257,15 @@ function parse (text) {
 
     let parsed = ''
     let offset = 0
-    let trimmed = matchedContent
 
-    while (trimmed.length) {
-      let c = trimmed.charAt(0)
-
-      if (c.match(/(\n|\r)/)) {
-        parsed += '<br>'
-        trimmed = trimmed.substr(1)
-      } else if (c.match(/ |\t/)) {
-        parsed += ' '
-        trimmed = trimmed.substr(1)
-      } else if (trimmed.match(/^<\/p><p>/)) {
-        parsed += '<br /><br />'
-        trimmed = trimmed.replace(/^<\/p><p>/, '')
-      } else if (trimmed.match(/^<[^>]*>/)) {
-        parsed += trimmed.match(/^<[^>]*>/)[0]
-        trimmed = trimmed.replace(/^<[^>]*>/, '')
-      } else {
-        // An html entity such as &amp; is one character.
-        const entity = trimmed.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i)
-        const character = entity ? entity[0] : trimmed.charAt(0)
-        parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + character + '</span>'
-        trimmed = trimmed.substr(character.length)
+    tokens.forEach((token) => {
+      if (token.type === 'character') {
+        parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + token.text + '</span>'
         offset++
+      } else {
+        parsed += token.text
       }
-    }
+    })
 
     if (options.bgcolor) parsed = '<span style="background-color:' + options.bgcolor + '">' + parsed + '</span>'
 
