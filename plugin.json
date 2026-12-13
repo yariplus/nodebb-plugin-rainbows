@@ -23,5 +23,7 @@
 	"modules": {
 		"../admin/plugins/rainbows.js": "public/js/admin.js"
 	},
-	"templates": "./public/templates"
+	"templates": "./public/templates",
+	"languages": "public/language",
+	"defaultLang": "en-GB"
 }

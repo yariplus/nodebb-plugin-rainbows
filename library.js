@@ -138,7 +138,7 @@ exports.adminHeader = async function (header) {
 
 exports.composerFormatting = async function (payload) {
   if (parseInt(settings.get('postsEnabled'), 10) === 1) {
-    payload.options.push({ name: 'rainbows', title: 'Rainbows', className: 'fa fa-rainbow' })
+    payload.options.push({ name: 'rainbows', title: '[[rainbows:rainbows]]', className: 'fa fa-rainbow' })
   }
 
   return payload
@@ -385,7 +385,9 @@ exports.configGet = async function (data) {
     topicsEnabled: enabled('topicsEnabled'),
     topicsModsOnly: enabled('topicsModsOnly'),
     hueModifier: parseInt(settings.get('hueModifier'), 10) || 0,
-    lumModifier: parseInt(settings.get('lumModifier'), 10) || 40
+    lumModifier: parseInt(settings.get('lumModifier'), 10) || 40,
+    // Names only, for the composer dialog. The colours stay on the server.
+    themes: Object.keys(themes).filter(name => /^[\w#]+$/.test(name))
   }
 
   return data

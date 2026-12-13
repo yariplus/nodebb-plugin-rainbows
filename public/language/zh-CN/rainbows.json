@@ -1,0 +1,14 @@
+{
+	"rainbows": "彩虹文字",
+	"preview": "预览",
+	"example-text": "示例文字",
+	"theme": "主题",
+	"no-theme": "无",
+	"add-color": "添加颜色",
+	"custom-color": "自定义颜色",
+	"add-custom-color": "添加自定义颜色",
+	"remove-color": "移除颜色",
+	"remove-one": "一个",
+	"remove-all": "全部",
+	"insert": "插入"
+}
