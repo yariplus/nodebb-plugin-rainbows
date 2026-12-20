@@ -47,11 +47,16 @@ const MAX_TOPICS = 100
 // Longest text the composer dialog may ask to preview.
 const MAX_PREVIEW = 2000
 
-exports.onLoad = async function ({ router }) {
+exports.onLoad = async function ({ app, router }) {
   await new Promise((resolve) => {
     settings = new Settings('rainbows', '1.2.0', defaultSettings, resolve)
   })
   loadSettings()
+
+  // RSS feeds put topic titles in as they are stored. They are sent by core
+  // routes added after this, with no hook, so the titles are cleaned as the
+  // feed is sent.
+  if (app) app.use(cleanFeeds)
 
   routeHelpers.setupAdminPageRoute(router, '/admin/plugins/rainbows', (req, res) => {
     res.render('admin/plugins/rainbows', { title: '[[rainbows:rainbows]]' })
@@ -561,6 +566,57 @@ exports.configGet = async function (data) {
   }
 
   return data
+}
+
+// Titles are stored with their markers. These take the markers out where
+// titles leave the forum's pages: notifications, emails, RSS feeds and posts
+// sent to other servers.
+
+exports.cleanNotification = async function (data) {
+  const notification = data && data.data
+
+  if (notification) {
+    ;['bodyShort', 'subject', 'topicTitle'].forEach((key) => {
+      if (typeof notification[key] === 'string') notification[key] = remove(notification[key])
+    })
+  }
+
+  return data
+}
+
+exports.cleanEmail = async function (data) {
+  if (data) {
+    ;['subject', 'html', 'plaintext'].forEach((key) => {
+      if (typeof data[key] === 'string') data[key] = remove(data[key])
+    })
+  }
+
+  return data
+}
+
+exports.cleanFederatedNote = async function (data) {
+  if (data && data.object && typeof data.object.name === 'string') {
+    data.object.name = remove(data.object.name)
+  }
+
+  return data
+}
+
+function cleanFeeds (req, res, next) {
+  if (!/\.rss$/.test(req.path)) return next()
+
+  const send = res.send
+
+  res.send = function (body) {
+    if (typeof body === 'string' && usesColors(body)) {
+      body = body.replace(/(<title>)([^\0]*?)(<\/title>)/g, (match, open, title, close) => open + title.replace(regex, contentOf) + close)
+      res.set('Content-Length', Buffer.byteLength(body))
+    }
+
+    return send.call(this, body)
+  }
+
+  next()
 }
 
 exports.renderHeader = async function (data) {
