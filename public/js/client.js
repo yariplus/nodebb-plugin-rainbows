@@ -82,8 +82,9 @@
       const $body = $(translated[0])
 
       function preview () {
-        // The server escapes the text before colouring it.
-        socket.emit('plugins.rainbows.colorPost', '~[' + (selection || example) + ']~' + options(), function (err, html) {
+        // The server escapes the text before colouring it. Only the start of
+        // a long selection is shown.
+        socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(selection || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
           if (err) return console.error(err)
           $body.find('.rainbows-preview').html(html)
         })
