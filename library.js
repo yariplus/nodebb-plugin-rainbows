@@ -182,99 +182,96 @@ function tokenize (content) {
 function parse (text) {
   if (!text) return text
 
-  let matches = text.match(regex) || []
+  // A function, not a string, as the replacement: a string would have its
+  // $', $` and $& patterns expanded, pasting other parts of the html in.
+  return String(text).replace(regex, colour)
+}
 
-  if (matches.length === 0) return text
+// The coloured html for one rainbow, or the rainbow unchanged.
+function colour (matchedString) {
+  const rainbow = new RainbowVis()
 
-  matches.forEach(matchedString => {
-    const rainbow = new RainbowVis()
+  let matchedParts
+  let matchedContent
+  let matchedOptions
+  let characters
 
-    let matchedParts
-    let matchedContent
-    let matchedOptions
-    let characters
+  let options = {
+    range: 0,
+    colors: [],
+    bgcolor: '',
+    mirror: false
+  }
 
-    let options = {
-      range: 0,
-      colors: [],
-      bgcolor: '',
-      mirror: false
-    }
+  if (matchedString.match(/^-=/)) {
+    matchedParts = matchedString.slice(2, matchedString.length - 2)
+    matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?(.*)$/m)
+    matchedContent = matchedParts[2]
+    matchedOptions = matchedParts[1]
+  } else {
+    matchedParts = matchedString.slice(1)
+    matchedParts = matchedParts.match(/^\[([^\0]+?)\]~(?:\(([\w\d:,# ]*?)\))?$/m)
+    matchedContent = matchedParts[1]
+    matchedOptions = matchedParts[2]
+  }
 
-    if (matchedString.match(/^-=/)) {
-      matchedParts = matchedString.slice(2, matchedString.length - 2)
-      matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?(.*)$/m)
-      matchedContent = matchedParts[2]
-      matchedOptions = matchedParts[1]
-    } else {
-      matchedParts = matchedString.slice(1)
-      matchedParts = matchedParts.match(/^\[([^\0]+?)\]~(?:\(([\w\d:,# ]*?)\))?$/m)
-      matchedContent = matchedParts[1]
-      matchedOptions = matchedParts[2]
-    }
+  if (matchedOptions) {
+    matchedOptions = matchedOptions.replace(/ +/g, '').split(',')
 
-    if (matchedOptions) {
-      matchedOptions = matchedOptions.replace(/ +/g, '').split(',')
-
-      matchedOptions.forEach(option => {
-        if (option !== '') {
-          readOption(options, option)
-        }
-      })
-    }
-
-    const tokens = tokenize(matchedContent)
-
-    characters = tokens.filter(token => token.type === 'character').length
-
-    if (!characters) return
-
-    if (options.colors.length > 0) {
-      if (options.colors.length === 1) options.colors[1] = options.colors[0]
-
-      if (options.range === 0) {
-        options.range = characters > 1 ? characters : 2
-      } else {
-        options.range = options.range > options.colors.length ? options.range : options.colors.length
-      }
-    } else {
-      options.colors = [ 'red', 'orange', 'gold', 'lime', 'deepskyblue', 'blue', 'blueviolet', 'magenta']
-
-      if (options.range === 0) {
-        options.range = characters > 8 ? characters : 8
-      } else {
-        options.range = options.range > 8 ? options.range : 8
-      }
-    }
-
-    try {
-      rainbow.setSpectrumByArray(options.colors)
-    } catch (e) {
-      return
-    }
-
-    rainbow.setNumberRange(0, options.range - 1)
-
-    let parsed = ''
-    let offset = 0
-
-    tokens.forEach((token) => {
-      if (token.type === 'character') {
-        parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + token.text + '</span>'
-        offset++
-      } else {
-        parsed += token.text
+    matchedOptions.forEach(option => {
+      if (option !== '') {
+        readOption(options, option)
       }
     })
+  }
 
-    if (options.bgcolor) parsed = '<span style="background-color:' + options.bgcolor + '">' + parsed + '</span>'
+  const tokens = tokenize(matchedContent)
 
-    parsed = '<span class="rainbowified">' + parsed + '</span>'
+  characters = tokens.filter(token => token.type === 'character').length
 
-    text = text.replace(matchedString, parsed)
+  if (!characters) return matchedString
+
+  if (options.colors.length > 0) {
+    if (options.colors.length === 1) options.colors[1] = options.colors[0]
+
+    if (options.range === 0) {
+      options.range = characters > 1 ? characters : 2
+    } else {
+      options.range = options.range > options.colors.length ? options.range : options.colors.length
+    }
+  } else {
+    options.colors = [ 'red', 'orange', 'gold', 'lime', 'deepskyblue', 'blue', 'blueviolet', 'magenta']
+
+    if (options.range === 0) {
+      options.range = characters > 8 ? characters : 8
+    } else {
+      options.range = options.range > 8 ? options.range : 8
+    }
+  }
+
+  try {
+    rainbow.setSpectrumByArray(options.colors)
+  } catch (e) {
+    return matchedString
+  }
+
+  rainbow.setNumberRange(0, options.range - 1)
+
+  let parsed = ''
+  let offset = 0
+
+  tokens.forEach((token) => {
+    if (token.type === 'character') {
+      parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + token.text + '</span>'
+      offset++
+    } else {
+      parsed += token.text
+    }
   })
 
-  return text
+  if (options.bgcolor) parsed = '<span style="background-color:' + options.bgcolor + '">' + parsed + '</span>'
+
+  return '<span class="rainbowified">' + parsed + '</span>'
 }
 
 // The text of a rainbow without its markers and options.
