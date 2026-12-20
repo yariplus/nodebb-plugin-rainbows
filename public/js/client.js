@@ -1,6 +1,6 @@
 /* globals $, config, socket, ajaxify, bootbox */
 
-// NodeBB joins plugin scripts into one file, hence the leading semicolon.
+// Leading semicolon because NodeBB concatenates plugin scripts.
 ;(function () {
   'use strict'
 
@@ -14,9 +14,9 @@
 
   const escapeHtml = text => $('<div>').text(text).html()
 
-  // Composer button and its dialog.
+  // Composer button + dialog
   if (settings.postsEnabled) {
-    // The pop-up composer fires the first of these, the full-page one the second.
+    // First event is the popup composer, second is the full-page one.
     $(window).one('action:composer.loaded action:composer.enhanced', function () {
       require(['composer/formatting'], function (formatting) {
         formatting.addButtonDispatch('rainbows', openDialog)
@@ -67,7 +67,7 @@
         '</div>' +
       '</div>'
 
-    // A theme's colours come first, the colours picked here are added to them.
+    // Theme colours go first, then any picked here.
     const options = () => {
       const all = (theme ? ['theme:' + theme] : []).concat(colors)
       return all.length ? '(' + all.join(',') + ')' : ''
@@ -82,8 +82,7 @@
       const $body = $(translated[0])
 
       function preview () {
-        // The server escapes the text before colouring it. Only the start of
-        // a long selection is shown.
+        // Server escapes the text. Long selections are cut to 500 chars.
         socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(selection || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
           if (err) return console.error(err)
           $body.find('.rainbows-preview').html(html)
@@ -139,7 +138,7 @@
     })
   }
 
-  // Tags get a colour derived from their first letters.
+  // Colour tags based on their first few letters.
   if (settings.tagsEnabled) {
     const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
     const index = (tag, i) => {
@@ -150,8 +149,7 @@
     const colorTags = function () {
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
-      // Only tags carry data-tag. Harmony also has a .tag class on the whole
-      // tag page, which must not be coloured.
+      // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
       $('[data-tag]').each(function () {
         const $tag = $(this)
         const tag = String($tag.attr('data-tag') || $tag.text())
@@ -163,7 +161,7 @@
         const sat = 100 - z
         const lum = 95 - y / 6 - lumModifier
 
-        // Harmony sets the colour of tag badges with !important.
+        // Harmony sets tag colours with !important, so we have to as well.
         this.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
       })
     }
@@ -171,9 +169,9 @@
     $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
   }
 
-  // Topic titles are sent without colours, with the coloured html beside them
-  // as rainbowTitle: see parseController in library.js. A topic that did not
-  // come through it has no rainbowTitle at all, and is asked for by socket.
+  // Titles arrive plain, with the coloured html in rainbowTitle (see
+  // parseController in library.js). Topics without a rainbowTitle field
+  // didn't go through it, so fetch those over the socket.
   if (settings.topicsEnabled) {
     const listSelector = tid => '[component="category/topic"][data-tid="' + parseInt(tid, 10) + '"] [component="topic/header"] a'
     const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
@@ -188,8 +186,7 @@
       })
     }
 
-    // Puts the coloured titles that came with the topics in place, and
-    // returns the tids of the topics that came without any.
+    // Apply any rainbowTitles we have. Returns the tids that had none.
     const applyTitles = function (topics) {
       const unknown = []
 
@@ -215,14 +212,14 @@
       })
     }
 
-    // Fired as soon as a page's content is in the document, before it is shown.
+    // Fires once the page content is in the DOM, before it's shown.
     $(window).on('action:ajaxify.contentLoaded', function () {
       if (!ajaxify.data) return
       applyTitles(ajaxify.data.topics)
       applyTopicPage()
     })
 
-    // Topic lists, and more of them loaded by scrolling.
+    // Topic lists, including infinite scroll
     $(window).on('action:topics.loaded', function (ev, data) {
       colorTopics(applyTitles(data && data.topics), function (topic) {
         $(listSelector(topic.tid)).html(topic.title)
@@ -234,7 +231,7 @@
       applyTopicPage()
     })
 
-    // The title may have been edited, so ask for it again.
+    // Title might have changed, so fetch it again.
     $(window).on('action:posts.edited', function (ev, data) {
       if (data && data.topic) setTimeout(askTopicPage, 250)
     })

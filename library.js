@@ -16,7 +16,7 @@ const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
 
-// Themes in use, by name.
+// name -> theme options
 let themes = Object.create(null)
 
 // Default settings
@@ -41,10 +41,10 @@ let settings
 // Capture rainbow format: -=text=- or ~[text]~(options)
 const regex = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/gm
 
-// Topics coloured per request by the colorTopics socket call.
+// Max topics per colorTopics socket call.
 const MAX_TOPICS = 100
 
-// Longest text the composer dialog may ask to preview.
+// Max length of text the composer dialog can preview.
 const MAX_PREVIEW = 2000
 
 exports.onLoad = async function ({ app, router }) {
@@ -53,23 +53,21 @@ exports.onLoad = async function ({ app, router }) {
   })
   loadSettings()
 
-  // RSS feeds put topic titles in as they are stored. They are sent by core
-  // routes added after this, with no hook, so the titles are cleaned as the
-  // feed is sent.
+  // Core RSS routes output raw topic titles and have no hook for them, so
+  // strip the markers from the response on the way out.
   if (app) app.use(cleanFeeds)
 
   routeHelpers.setupAdminPageRoute(router, '/admin/plugins/rainbows', (req, res) => {
     res.render('admin/plugins/rainbows', { title: '[[rainbows:rainbows]]' })
   })
 
-  // Every NodeBB process reloads the settings when they are saved in one.
+  // Keep settings in sync across NodeBB processes.
   pubsub.on(SYNC_EVENT, () => {
     reloadSettings().catch(err => console.error('[rainbows] Could not reload the settings', err))
   })
 
-  // The ACP page reads and saves the settings with these. NodeBB 4.17 took
-  // the client settings module's sync and persist away, so the page can't
-  // use those any more.
+  // ACP settings sockets. NodeBB 4.17 removed sync/persist from the client
+  // settings module, so the ACP page uses these instead.
   SocketAdmin.settings.getRainbows = async function () {
     return currentSettings()
   }
@@ -80,10 +78,9 @@ exports.onLoad = async function ({ app, router }) {
   }
 
   SocketPlugins.rainbows = {
-    // Preview for the composer dialog: a short piece of text, for a signed-in
-    // user. The text is escaped and coloured, nothing more. It is not run
-    // through the forum's parsers, which other plugins hook into and which
-    // this would otherwise open to anyone who can sign in.
+    // Composer dialog preview, for signed-in users only. Just escapes and
+    // colours the text. Don't run it through filter:parse.raw here, or any
+    // logged-in user could poke at every parser plugin through this socket.
     colorPost: async function (socket, data) {
       if (!socket.uid || socket.uid <= 0 || !enabled('postsEnabled')) throw new Error('[[error:no-privileges]]')
 
@@ -92,8 +89,8 @@ exports.onLoad = async function ({ app, router }) {
 
       return parse(validator.escape(text))
     },
-    // Resolves with { topics: [{ tid, title }] }, the coloured titles of those
-    // of the given topics that the user can read and that use colours.
+    // Returns { topics: [{ tid, title }] } with coloured titles, skipping
+    // topics the user can't read or that have no colours.
     colorTopics: async function (socket, data) {
       const tids = Array.isArray(data && data.tids) ? data.tids.slice(0, MAX_TOPICS) : []
 
@@ -106,11 +103,11 @@ const SYNC_EVENT = 'nodebb-plugin-rainbows:sync'
 
 const SWITCHES = ['postsEnabled', 'postsModsOnly', 'tagsEnabled', 'topicsEnabled', 'topicsModsOnly']
 
-// A theme name is used as theme:{name} in a post's options, so it can only
-// have the characters those allow.
+// Theme names end up in theme:{name} options, so limit them to what the
+// options regex accepts.
 const THEME_NAME = /^[\w#]+$/
 
-// A number setting, or def when it is not a number within min and max.
+// Parse a numeric setting, falling back to def if it's missing or out of range.
 function numberSetting (value, def, min, max) {
   const number = parseInt(value, 10)
   return Number.isNaN(number) || number < min || number > max ? def : number
@@ -147,11 +144,11 @@ async function saveSettings (data) {
   pubsub.publish(SYNC_EVENT, {})
 }
 
-// Reads the settings again from the database.
+// Re-read settings from the db.
 async function reloadSettings () {
   await new Promise(resolve => settings.sync(resolve))
   loadSettings()
-  // Parsed posts are cached, so drop them for the new settings to show.
+  // Clear the post cache so posts get re-parsed with the new settings.
   postCache.reset()
 }
 
@@ -172,13 +169,11 @@ async function hasPerms (uid, cid) {
   return isAdminOrGlobalMod || isModerator
 }
 
-// A colour for a background: a CSS colour name or a hex code, nothing else,
-// since it goes into a style attribute.
+// Only allow colour names and hex codes, since this goes into a style attribute.
 const isColor = value => /^(?:#[\da-f]{3,8}|[a-z]+)$/i.test(value)
 
-// Reads one option into options. A theme's options are read in turn, and
-// themes lists those being read, so a theme that refers back to itself, or
-// to another theme that refers back, is not read again.
+// Parse one option into options. Themes are expanded recursively; `seen`
+// guards against themes that reference themselves (directly or not).
 function readOption (options, option, seen) {
   option = option.split(':')
   if (option.length > 1) {
@@ -236,10 +231,10 @@ exports.composerFormatting = async function (payload) {
   return payload
 }
 
-// Splits a rainbow's content into html to pass through and the characters to
-// colour. A character is what a reader sees as one: an emoji, a letter with
-// its accents, or an html entity such as &amp;. Code is passed through whole.
-// Line breaks are left as they are: the html already shows them.
+// Split a rainbow's content into html (passed through) and characters (to
+// colour). A "character" is a grapheme: an emoji, a letter plus accents, or
+// an entity like &amp;. Code blocks are passed through untouched, and
+// whitespace is kept as-is.
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 const codeBlock = /^<(pre|code)\b[^>]*>[^\0]*?<\/\1>/i
@@ -260,7 +255,7 @@ function tokenize (content) {
     } else if ((match = rest.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i))) {
       tokens.push({ type: 'character', text: match[0] })
     } else {
-      // Only the start of the text is looked at, a tag or entity may follow.
+      // Only segment a short slice, since a tag or entity may come next.
       const { segment } = segmenter.segment(rest.slice(0, 64))[Symbol.iterator]().next().value
       match = [segment]
       tokens.push({ type: 'character', text: segment })
@@ -272,9 +267,8 @@ function tokenize (content) {
   return tokens
 }
 
-// The html with its tags, and code with what is inside it, blanked out, at
-// the same length. Markers are only looked for in what is left: the text a
-// reader sees, outside code.
+// Blank out tags and code blocks (keeping the same length) so markers are
+// only matched in visible text.
 function mask (html) {
   const blank = text => '\u0001'.repeat(text.length)
 
@@ -283,10 +277,9 @@ function mask (html) {
     .replace(/<[^>]*>/g, blank)
 }
 
-// Replaces each rainbow in text with what fn returns for it. Rainbows are
-// matched in the masked text and taken from the real one. The result is put
-// together by hand: never as a string replacement, which would have its $',
-// $` and $& patterns expanded.
+// Replace each rainbow in text with fn(rainbow). Matches come from the
+// masked text, content from the real one. Build the string by hand: using
+// String.replace here would expand $', $` and $& in user content (see #24).
 function eachRainbow (text, fn) {
   text = String(text)
 
@@ -308,7 +301,7 @@ function parse (text) {
   return eachRainbow(text, colour)
 }
 
-// The coloured html for one rainbow, or the rainbow unchanged.
+// Colour one rainbow. Returns it unchanged if there's nothing to colour.
 function colour (matchedString) {
   const rainbow = new RainbowVis()
 
@@ -357,12 +350,12 @@ function colour (matchedString) {
   if (!ownColors) options.colors = [ 'red', 'orange', 'gold', 'lime', 'deepskyblue', 'blue', 'blueviolet', 'magenta']
   if (options.colors.length === 1) options.colors[1] = options.colors[0]
 
-  // There and back again: red,blue becomes red,blue,red.
+  // mirror: red,blue -> red,blue,red
   if (options.mirror) options.colors = options.colors.concat(options.colors.slice(0, -1).reverse())
 
   if (options.range === 0) {
-    // Stretched over the whole text. The full rainbow is shown in full even
-    // on short text, picked colours are squeezed to fit.
+    // Stretch over the whole text. The default rainbow always shows every
+    // colour, even on short text; custom colours get squeezed to fit.
     options.range = Math.max(characters, ownColors ? 2 : options.colors.length)
   } else {
     options.range = Math.max(options.range, options.colors.length)
@@ -376,9 +369,8 @@ function colour (matchedString) {
 
   rainbow.setNumberRange(0, options.range - 1)
 
-  // Each run of characters gets its own wrapper, so the spans never cross
-  // the tags around them: a rainbow may start in one paragraph and end in
-  // the next, or start outside a link and end inside it.
+  // Wrap each run of characters separately so spans never cross tags, e.g.
+  // when a rainbow spans two paragraphs or ends inside a link.
   const open = '<span class="rainbowified"' + (options.bgcolor ? ' style="background-color:' + options.bgcolor + '"' : '') + '>'
 
   let parsed = ''
@@ -405,7 +397,7 @@ function colour (matchedString) {
   return parsed
 }
 
-// The text of a rainbow without its markers and options.
+// Strip the markers and options from a rainbow, leaving the plain text.
 function contentOf (matchedString) {
   if (matchedString.startsWith('-=')) {
     return matchedString.slice(2, -2).replace(/^\([\w\d:,# ]+?\)/, '')
@@ -422,14 +414,14 @@ function remove (content) {
 
 const usesColors = text => !!text && String(text).search(regex) !== -1
 
-// Saved as 1 or 0. Older versions of the ACP page may have saved true/false.
+// Stored as 1/0, but older ACP versions may have saved true/false.
 const enabled = (key) => {
   const value = settings.get(key)
   return value === true || value === 'true' || value === 'on' || parseInt(value, 10) === 1
 }
 
-// May the user use colours in posts, signatures and chats? cid is the
-// category of the post, if there is one.
+// Whether uid can use colours in posts, signatures and chats. cid is the
+// post's category, if any.
 async function canColor (uid, cid) {
   if (!enabled('postsEnabled')) return false
   if (!enabled('postsModsOnly')) return true
@@ -437,17 +429,17 @@ async function canColor (uid, cid) {
   return await hasPerms(uid, cid)
 }
 
-// Chat messages, category and group descriptions, and more go through here,
-// with no word of who wrote them. "Moderators only" is checked for chats in
-// parseChat below, the rest are written by admins and moderators.
+// Handles chats, category/group descriptions, etc. There's no author info
+// here, so the mods-only check for chats happens in parseChat. Everything
+// else that comes through is written by admins or mods anyway.
 exports.parseRaw = async function (content) {
   if (!usesColors(content)) return content
 
   return enabled('postsEnabled') ? parse(content) : remove(content)
 }
 
-// Chats are parsed with filter:parse.raw first. When the author may not use
-// colours, the message is parsed again without them.
+// Chats already went through filter:parse.raw. If the author isn't allowed
+// colours, re-parse the message with the markers stripped.
 exports.parseChat = async function (data) {
   if (!data || !usesColors(data.message) || !enabled('postsModsOnly')) return data
   if (await canColor(data.fromuid)) return data
@@ -472,7 +464,7 @@ exports.parsePost = async function (data) {
 
   if (!postData || !usesColors(postData.content)) return data
 
-  // The source is being asked for, not something to show.
+  // Raw source requested (e.g. for editing), leave the markers in.
   if (type === 'markdown') return data
 
   if (type === 'plaintext') {
@@ -499,9 +491,9 @@ async function canColorTitle (uid, cid) {
   return await hasPerms(uid, cid)
 }
 
-// The coloured html of a topic's title, or null when it has no colours or its
-// author may not use them. NodeBB stores and returns titles as typed and its
-// templates escape them. This is inserted as html, so escape the title first.
+// Coloured html for a topic title, or null if it has no colours or the
+// author isn't allowed them. Titles are stored unescaped and only escaped by
+// templates, and this gets inserted as html, so escape it first.
 async function coloredTitle (topic) {
   if (!topic || !usesColors(topic.title)) return null
   if (!(await canColorTitle(topic.uid, topic.cid))) return null
@@ -509,8 +501,8 @@ async function coloredTitle (topic) {
   return parse(withEmoji(validator.escape(String(topic.title)), topic.titleEmoji))
 }
 
-// Puts federated custom emoji in an escaped title, as NodeBB's
-// renderShortcodeEmoji helper does. The images are passed over when colouring.
+// Render federated custom emoji in an escaped title, like NodeBB's
+// renderShortcodeEmoji helper. The <img> tags are skipped when colouring.
 function withEmoji (title, titleEmoji) {
   if (!Array.isArray(titleEmoji)) return title
 
@@ -543,9 +535,9 @@ async function colorTopics (tids, uid) {
   return colored.filter(Boolean)
 }
 
-// Puts the coloured titles in place as soon as the page's content is parsed,
-// before the browser paints it and long before the forum's scripts load.
-// applyTitles in public/js/client.js does the same after that.
+// Inline script that swaps in coloured titles on first load, before paint
+// and before the client bundle loads. applyTitles in public/js/client.js
+// handles ajaxify navigation after that.
 const coldLoadScript = '<script>(function(){' +
   'var d=window._ajaxifyData;if(!d)return;' +
   'function put(s,h){document.querySelectorAll(s).forEach(function(e){e.innerHTML=h})}' +
@@ -563,16 +555,15 @@ exports.configGet = async function (data) {
     topicsModsOnly: enabled('topicsModsOnly'),
     hueModifier: numberSetting(settings.get('hueModifier'), 0, 0, 360),
     lumModifier: numberSetting(settings.get('lumModifier'), 40, 0, 80),
-    // Names only, for the composer dialog. The colours stay on the server.
+    // Just the names for the composer dropdown; theme colours stay server-side.
     themes: Object.keys(themes).filter(name => THEME_NAME.test(name))
   }
 
   return data
 }
 
-// Titles are stored with their markers. These take the markers out where
-// titles leave the forum's pages: notifications, emails, RSS feeds and posts
-// sent to other servers.
+// Titles are stored with markers in them. Strip them anywhere titles leave
+// the forum: notifications, emails, RSS and federated posts.
 
 exports.cleanNotification = async function (data) {
   const notification = data && data.data
@@ -629,8 +620,8 @@ exports.renderHeader = async function (data) {
   return data
 }
 
-// Takes the markers out of every topic title left in a page's data: any
-// object with a tid and a title, and any `topic` object with a title.
+// Strip markers from any remaining topic titles in the page data (objects
+// with tid + title, or a `topic` object with a title).
 function stripTitles (node, depth, isTopic) {
   if (!node || typeof node !== 'object' || depth > 8) return
 
@@ -648,10 +639,10 @@ function stripTitles (node, depth, isTopic) {
   })
 }
 
-// Runs for every page. Pages are built with the markers taken out of topic titles, which are also
-// used in places where html is not allowed (attributes, the browser title).
-// The coloured html goes along as rainbowTitle, null when there is none, and
-// the client puts it in place: see coldLoadScript and public/js/client.js.
+// Runs on every page. Titles get their markers stripped since they're also
+// used where html isn't allowed (attributes, <title>). The coloured version
+// is sent as rainbowTitle (null if none) and swapped in client-side; see
+// coldLoadScript and public/js/client.js.
 exports.parseController = async function (data) {
   const templateData = data && data.templateData
 
@@ -669,7 +660,7 @@ exports.parseController = async function (data) {
     }))
   }
 
-  // Topic page.
+  // Topic page
   if (templateData.tid && templateData.title) {
     templateData.rainbowTitle = await coloredTitle(templateData)
     templateData.title = remove(templateData.title)
@@ -681,7 +672,7 @@ exports.parseController = async function (data) {
       })
     }
 
-    // The og:title and similar tags, set by the topic controller.
+    // og:title etc. from the topic controller
     const metaTags = data.res && data.res.locals && data.res.locals.metaTags
     if (Array.isArray(metaTags)) {
       metaTags.forEach((tag) => {
@@ -690,11 +681,11 @@ exports.parseController = async function (data) {
     }
   }
 
-  // Titles also show up in teasers, profiles, search results and more. Those
-  // are not coloured, but must not show the markers either.
+  // Titles also show up in teasers, profiles, search results, etc. We don't
+  // colour those, but the markers still need to go.
   stripTitles(templateData, 0)
 
-  // A full page load, not a request for the page's data.
+  // Only on full page loads, not API requests.
   if (colored && data.res && data.res.locals && !data.res.locals.isAPI) {
     data.res.locals.preFooter = (data.res.locals.preFooter || '') + coldLoadScript
   }

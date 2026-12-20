@@ -6,8 +6,8 @@ define('admin/plugins/rainbows', ['alerts', 'translator'], function (alerts, tra
   const SWITCHES = ['postsEnabled', 'postsModsOnly', 'tagsEnabled', 'topicsEnabled', 'topicsModsOnly']
 
   ACP.init = function () {
-    // NodeBB 4.15 and later no longer translate [[...]] in page html, so the
-    // form is translated here. Earlier versions have done it already.
+    // NodeBB 4.15+ doesn't translate [[...]] in ACP templates anymore, so do
+    // it here. On older versions this is a no-op.
     const $form = $('#rainbows')
 
     translator.translate($form.html()).then(function (html) {
@@ -74,7 +74,7 @@ define('admin/plugins/rainbows', ['alerts', 'translator'], function (alerts, tra
 
     $('#rainbows-add-theme').on('click', function () { addTheme() })
 
-    // Saving before the stored settings have loaded would overwrite them with blanks.
+    // Disable save until settings load, so we don't save blanks over them.
     $save.prop('disabled', true)
 
     socket.emit('admin.settings.getRainbows', {}, function (err, values) {

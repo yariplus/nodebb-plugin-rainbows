@@ -17,7 +17,7 @@
 	"admin.option-color": "Any CSS colour name or hex code adds that colour to the rainbow.",
 	"admin.option-range": "repeats the colours every {number} characters, instead of stretching them over the whole text.",
 	"admin.option-bg": "puts the background colour {color} behind the text.",
-	"admin.option-mirror": "runs the colours there and back again, so red,blue,mirror goes red, blue, red.",
+	"admin.option-mirror": "repeats the colours in reverse at the end, so red,blue,mirror goes red, blue, red.",
 	"admin.option-theme": "uses the theme {name}. Themes are set up below.",
 	"admin.posts": "Posts",
 	"admin.posts-enabled": "Enable colours in posts, signatures and chats.",

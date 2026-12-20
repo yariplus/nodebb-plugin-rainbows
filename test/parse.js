@@ -5,10 +5,10 @@ const { settingsStore } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
 const lib = require('../library')
 
-// The html a post gets: markdown with NodeBB's defaults, then rainbows.
+// Render like a post: markdown with NodeBB's defaults, then rainbows.
 const render = async text => lib.parseRaw(markdown.render(text))
 
-// Without the colour spans, to compare structure.
+// Strip the colour spans so we can compare structure.
 const plain = html => html.replace(/<span style="color:#[\da-f]{6}">([^<]*?)<\/span>/g, '$1')
 
 describe('parse', function () {
