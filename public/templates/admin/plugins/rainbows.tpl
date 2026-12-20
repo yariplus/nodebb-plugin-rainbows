@@ -30,6 +30,11 @@
 									<li>Puts a background color &#123;color&#125; behind the text.</li>
 								</ul>
 							</li>
+							<li>mirror
+								<ul>
+									<li>Runs the colors there and back again, so red,blue,mirror goes red, blue, red.</li>
+								</ul>
+							</li>
 							<li>theme:&#123;name&#125;
 								<ul>
 									<li>Uses the theme &#123;name&#125; to make the rainbow. Themes are created below.</li>
