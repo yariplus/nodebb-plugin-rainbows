@@ -33,7 +33,8 @@ Options go in parentheses, separated by commas. With `-= =-` they come first, wi
 | --- | --- |
 | A color | Adds that color to the rainbow. Any CSS color name or hex code such as `#ff69b4`. With no colors, the full rainbow is used. |
 | `range:{number}` | Repeats the colors every `{number}` characters instead of stretching them over the whole text. |
-| `bg:{color}` | Puts the background color `{color}` behind the text. |
+| `bg:{color}` | Puts the background color `{color}` behind the text. A color name or a hex code. |
+| `mirror` | Runs the colors there and back again, so `red,blue,mirror` goes red, blue, red. |
 | `theme:{name}` | Uses the colors and options saved as the theme `{name}`. |
 
 ### Examples
@@ -49,7 +50,7 @@ Several lines, with colors that repeat every 12 characters:
     If you can trust yourself when all men doubt you,
     But make allowance for their doubting too;=-
 
-A theme, with a link in the middle. Links, images and embeds inside a rainbow keep working, and the colors carry on after them:
+A theme, with a link in the middle. Links, images and embeds inside a rainbow keep working, and the colors carry on after them. Code is never colored, and `-=` or `=-` inside code is left alone:
 
     -=(theme:flutter)Here is a video in the middle of the rainbow
     https://youtu.be/ukCYa6BbyYA

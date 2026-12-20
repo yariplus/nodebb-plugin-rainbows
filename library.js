@@ -15,8 +15,8 @@ const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
 
-// Themes in use
-let themes = { }
+// Themes in use, by name.
+let themes = Object.create(null)
 
 // Default settings
 const defaultSettings = {
@@ -76,7 +76,7 @@ exports.onLoad = async function ({ router }) {
 }
 
 function loadSettings () {
-  themes = {}
+  themes = Object.create(null)
   const saved = settings.get('themes')
   ;(Array.isArray(saved) ? saved : []).forEach(function (theme) {
     if (theme && theme.name) themes[theme.name] = theme.value
@@ -92,7 +92,14 @@ async function hasPerms (uid, cid) {
   return isAdminOrGlobalMod || isModerator
 }
 
-function readOption (options, option) {
+// A colour for a background: a CSS colour name or a hex code, nothing else,
+// since it goes into a style attribute.
+const isColor = value => /^(?:#[\da-f]{3,8}|[a-z]+)$/i.test(value)
+
+// Reads one option into options. A theme's options are read in turn, and
+// themes lists those being read, so a theme that refers back to itself, or
+// to another theme that refers back, is not read again.
+function readOption (options, option, seen) {
   option = option.split(':')
   if (option.length > 1) {
     switch (option[0]) {
@@ -101,18 +108,23 @@ function readOption (options, option) {
         options.range = Math.floor(parseInt(option[1]))
         options.range = options.range > -1 && options.range < 9000 ? options.range : 0
         break
-      case 'theme':
-        if (themes.hasOwnProperty(option[1]) && !!themes[option[1]]) {
-          themes[option[1]].replace(/ */g, '').split(',').forEach(function (val) {
+      case 'theme': {
+        const name = option[1]
+        seen = seen || new Set()
+        if (themes[name] && !seen.has(name)) {
+          seen.add(name)
+          String(themes[name]).replace(/ */g, '').split(',').forEach(function (val) {
             if (val !== '') {
-              readOption(options, val)
+              readOption(options, val, seen)
             }
           })
+          seen.delete(name)
         }
         break
+      }
       case 'bg':
       case 'bgcolor':
-        options.bgcolor = option[1]
+        if (isColor(option[1])) options.bgcolor = option[1]
         break
       default:
         break
@@ -146,8 +158,11 @@ exports.composerFormatting = async function (payload) {
 
 // Splits a rainbow's content into html to pass through and the characters to
 // colour. A character is what a reader sees as one: an emoji, a letter with
-// its accents, or an html entity such as &amp;.
+// its accents, or an html entity such as &amp;. Code is passed through whole.
+// Line breaks are left as they are: the html already shows them.
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+const codeBlock = /^<(pre|code)\b[^>]*>[^\0]*?<\/\1>/i
 
 function tokenize (content) {
   const tokens = []
@@ -156,12 +171,10 @@ function tokenize (content) {
   while (rest.length) {
     let match
 
-    if ((match = rest.match(/^(?:\r\n|\n|\r)/))) {
-      tokens.push({ type: 'html', text: '<br>' })
-    } else if ((match = rest.match(/^[ \t]/))) {
-      tokens.push({ type: 'html', text: ' ' })
-    } else if ((match = rest.match(/^<\/p><p>/))) {
-      tokens.push({ type: 'html', text: '<br /><br />' })
+    if ((match = rest.match(/^\s+/))) {
+      tokens.push({ type: 'space', text: match[0] })
+    } else if ((match = rest.match(codeBlock))) {
+      tokens.push({ type: 'html', text: match[0] })
     } else if ((match = rest.match(/^<[^>]*>/))) {
       tokens.push({ type: 'html', text: match[0] })
     } else if ((match = rest.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i))) {
@@ -179,12 +192,40 @@ function tokenize (content) {
   return tokens
 }
 
+// The html with its tags, and code with what is inside it, blanked out, at
+// the same length. Markers are only looked for in what is left: the text a
+// reader sees, outside code.
+function mask (html) {
+  const blank = text => '\u0001'.repeat(text.length)
+
+  return html
+    .replace(/<(pre|code)\b[^>]*>[^\0]*?<\/\1>/gi, blank)
+    .replace(/<[^>]*>/g, blank)
+}
+
+// Replaces each rainbow in text with what fn returns for it. Rainbows are
+// matched in the masked text and taken from the real one. The result is put
+// together by hand: never as a string replacement, which would have its $',
+// $` and $& patterns expanded.
+function eachRainbow (text, fn) {
+  text = String(text)
+
+  let result = ''
+  let last = 0
+
+  for (const match of mask(text).matchAll(regex)) {
+    const end = match.index + match[0].length
+    result += text.slice(last, match.index) + fn(text.slice(match.index, end))
+    last = end
+  }
+
+  return result + text.slice(last)
+}
+
 function parse (text) {
   if (!text) return text
 
-  // A function, not a string, as the replacement: a string would have its
-  // $', $` and $& patterns expanded, pasting other parts of the html in.
-  return String(text).replace(regex, colour)
+  return eachRainbow(text, colour)
 }
 
 // The coloured html for one rainbow, or the rainbow unchanged.
@@ -205,12 +246,12 @@ function colour (matchedString) {
 
   if (matchedString.match(/^-=/)) {
     matchedParts = matchedString.slice(2, matchedString.length - 2)
-    matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?(.*)$/m)
+    matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?([^\0]*)$/)
     matchedContent = matchedParts[2]
     matchedOptions = matchedParts[1]
   } else {
     matchedParts = matchedString.slice(1)
-    matchedParts = matchedParts.match(/^\[([^\0]+?)\]~(?:\(([\w\d:,# ]*?)\))?$/m)
+    matchedParts = matchedParts.match(/^\[([^\0]+?)\]~(?:\(([\w\d:,# ]*?)\))?$/)
     matchedContent = matchedParts[1]
     matchedOptions = matchedParts[2]
   }
@@ -231,22 +272,20 @@ function colour (matchedString) {
 
   if (!characters) return matchedString
 
-  if (options.colors.length > 0) {
-    if (options.colors.length === 1) options.colors[1] = options.colors[0]
+  const ownColors = options.colors.length > 0
 
-    if (options.range === 0) {
-      options.range = characters > 1 ? characters : 2
-    } else {
-      options.range = options.range > options.colors.length ? options.range : options.colors.length
-    }
+  if (!ownColors) options.colors = [ 'red', 'orange', 'gold', 'lime', 'deepskyblue', 'blue', 'blueviolet', 'magenta']
+  if (options.colors.length === 1) options.colors[1] = options.colors[0]
+
+  // There and back again: red,blue becomes red,blue,red.
+  if (options.mirror) options.colors = options.colors.concat(options.colors.slice(0, -1).reverse())
+
+  if (options.range === 0) {
+    // Stretched over the whole text. The full rainbow is shown in full even
+    // on short text, picked colours are squeezed to fit.
+    options.range = Math.max(characters, ownColors ? 2 : options.colors.length)
   } else {
-    options.colors = [ 'red', 'orange', 'gold', 'lime', 'deepskyblue', 'blue', 'blueviolet', 'magenta']
-
-    if (options.range === 0) {
-      options.range = characters > 8 ? characters : 8
-    } else {
-      options.range = options.range > 8 ? options.range : 8
-    }
+    options.range = Math.max(options.range, options.colors.length)
   }
 
   try {
@@ -257,21 +296,33 @@ function colour (matchedString) {
 
   rainbow.setNumberRange(0, options.range - 1)
 
+  // Each run of characters gets its own wrapper, so the spans never cross
+  // the tags around them: a rainbow may start in one paragraph and end in
+  // the next, or start outside a link and end inside it.
+  const open = '<span class="rainbowified"' + (options.bgcolor ? ' style="background-color:' + options.bgcolor + '"' : '') + '>'
+
   let parsed = ''
   let offset = 0
+  let inRun = false
 
   tokens.forEach((token) => {
     if (token.type === 'character') {
+      if (!inRun) parsed += open
+      inRun = true
       parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + token.text + '</span>'
       offset++
+    } else if (token.type === 'space') {
+      parsed += token.text
     } else {
+      if (inRun) parsed += '</span>'
+      inRun = false
       parsed += token.text
     }
   })
 
-  if (options.bgcolor) parsed = '<span style="background-color:' + options.bgcolor + '">' + parsed + '</span>'
+  if (inRun) parsed += '</span>'
 
-  return '<span class="rainbowified">' + parsed + '</span>'
+  return parsed
 }
 
 // The text of a rainbow without its markers and options.
@@ -286,7 +337,7 @@ function contentOf (matchedString) {
 function remove (content) {
   if (!content) return content
 
-  return String(content).replace(regex, contentOf)
+  return eachRainbow(content, contentOf)
 }
 
 const usesColors = text => !!text && String(text).search(regex) !== -1
