@@ -5,92 +5,70 @@
 		<div id="spy-container" class="col-12 col-md-8 px-0 mb-4" tabindex="0">
 			<form role="form" id="rainbows">
 				<div class="mb-4">
-					<h5 class="fw-bold tracking-tight settings-header">Usage</h5>
+					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.usage]]</h5>
 
 					<div class="alert alert-info">
-						<h4>Manual Usage</h4>
-						<p>Surround text with <code>~[ ]~</code> or <code>-= =-</code> to make rainbows, or use the rainbow button in the composer.</p>
+						<p>[[rainbows:admin.usage-markers]]</p>
 						<p><code>~[Rainbow Text]~</code> &nbsp; <code>-=Rainbow Text=-</code></p>
-						<p>Add options in parenthesis like so:</p>
+						<p>[[rainbows:admin.usage-options]]</p>
 						<p><code>~[Rainbow Text]~(red,yellow,blue,range:3)</code> &nbsp; <code>-=(red,yellow,blue,range:3)Rainbow Text=-</code></p>
-						<p>Options include:</p>
-						<ul>
-							<li>Any CSS valid color
-								<ul>
-									<li>Adds that color to the spectrum used in the rainbow.</li>
-								</ul>
-							</li>
-							<li>range:&#123;number&#125;
-								<ul>
-									<li>Repeats the spectrum after &#123;number&#125; characters, instead of stretching it over the whole text.</li>
-								</ul>
-							</li>
-							<li>bg:&#123;color&#125;
-								<ul>
-									<li>Puts a background color &#123;color&#125; behind the text.</li>
-								</ul>
-							</li>
-							<li>mirror
-								<ul>
-									<li>Runs the colors there and back again, so red,blue,mirror goes red, blue, red.</li>
-								</ul>
-							</li>
-							<li>theme:&#123;name&#125;
-								<ul>
-									<li>Uses the theme &#123;name&#125; to make the rainbow. Themes are created below.</li>
-								</ul>
-							</li>
+						<ul class="mb-0">
+							<li>[[rainbows:admin.option-color]]</li>
+							<li><code>range:&#123;number&#125;</code> [[rainbows:admin.option-range]]</li>
+							<li><code>bg:&#123;color&#125;</code> [[rainbows:admin.option-bg]]</li>
+							<li><code>mirror</code> [[rainbows:admin.option-mirror]]</li>
+							<li><code>theme:&#123;name&#125;</code> [[rainbows:admin.option-theme]]</li>
 						</ul>
 					</div>
 				</div>
 
 				<div class="mb-4">
-					<h5 class="fw-bold tracking-tight settings-header">Posts</h5>
+					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.posts]]</h5>
 
 					<div class="form-check mb-2">
 						<input type="checkbox" class="form-check-input" data-key="postsEnabled" id="postsEnabled">
-						<label class="form-check-label" for="postsEnabled">Enable colors in posts.</label>
+						<label class="form-check-label" for="postsEnabled">[[rainbows:admin.posts-enabled]]</label>
 					</div>
 					<div class="form-check mb-2">
 						<input type="checkbox" class="form-check-input" data-key="postsModsOnly" id="postsModsOnly">
-						<label class="form-check-label" for="postsModsOnly">Only allow moderators to use colors in posts.</label>
+						<label class="form-check-label" for="postsModsOnly">[[rainbows:admin.posts-mods-only]]</label>
 					</div>
 				</div>
 
 				<div class="mb-4">
-					<h5 class="fw-bold tracking-tight settings-header">Preset Themes</h5>
+					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.themes]]</h5>
 
-					<p class="form-text">Use a theme with the option <code>theme:&#123;name&#125;</code>. Its options are a comma separated list, like the ones above.</p>
+					<p class="form-text">[[rainbows:admin.themes-help]]</p>
 					<div id="rainbows-themes" class="mb-2"></div>
-					<button type="button" class="btn btn-light border btn-sm" id="rainbows-add-theme"><i class="fa fa-plus"></i> Add Theme</button>
+					<button type="button" class="btn btn-light border btn-sm" id="rainbows-add-theme"><i class="fa fa-plus"></i> [[rainbows:admin.add-theme]]</button>
 				</div>
 
 				<div class="mb-4">
-					<h5 class="fw-bold tracking-tight settings-header">Topic Titles</h5>
+					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.topics]]</h5>
 
 					<div class="form-check mb-2">
 						<input type="checkbox" class="form-check-input" data-key="topicsEnabled" id="topicsEnabled">
-						<label class="form-check-label" for="topicsEnabled">Enable colored topic titles.</label>
+						<label class="form-check-label" for="topicsEnabled">[[rainbows:admin.topics-enabled]]</label>
 					</div>
 					<div class="form-check mb-2">
 						<input type="checkbox" class="form-check-input" data-key="topicsModsOnly" id="topicsModsOnly">
-						<label class="form-check-label" for="topicsModsOnly">Only allow moderators to use colors in topic titles.</label>
+						<label class="form-check-label" for="topicsModsOnly">[[rainbows:admin.topics-mods-only]]</label>
 					</div>
 				</div>
 
 				<div class="mb-4">
-					<h5 class="fw-bold tracking-tight settings-header">Tags</h5>
+					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.tags]]</h5>
 
 					<div class="form-check mb-2">
 						<input type="checkbox" class="form-check-input" data-key="tagsEnabled" id="tagsEnabled">
-						<label class="form-check-label" for="tagsEnabled">Enable colored tags.</label>
+						<label class="form-check-label" for="tagsEnabled">[[rainbows:admin.tags-enabled]]</label>
 					</div>
 					<div class="mb-3">
-						<label class="form-label" for="hueModifier">Color Hue Modifier <small>Number 0-360</small></label>
+						<label class="form-label" for="hueModifier">[[rainbows:admin.hue]] <small class="text-muted">[[rainbows:admin.hue-help]]</small></label>
 						<input type="number" class="form-control" data-key="hueModifier" id="hueModifier" placeholder="0" min="0" max="360">
 					</div>
 					<div class="mb-3">
-						<label class="form-label" for="lumModifier">Color Brightness Modifier <small>Number 0-80, lower is brighter.</small></label>
+						<label class="form-label" for="lumModifier">[[rainbows:admin.brightness]] <small class="text-muted">[[rainbows:admin.brightness-help]]</small></label>
 						<input type="number" class="form-control" data-key="lumModifier" id="lumModifier" placeholder="40" min="0" max="80">
 					</div>
 				</div>

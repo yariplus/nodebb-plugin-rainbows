@@ -7,6 +7,7 @@ const topics = NodeBB('./src/topics')
 const plugins = NodeBB('./src/plugins')
 const privileges = NodeBB('./src/privileges')
 const postCache = NodeBB('./src/posts/cache')
+const pubsub = NodeBB('./src/pubsub')
 const Settings = NodeBB('./src/settings')
 const SocketAdmin = NodeBB('./src/socket.io/admin')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
@@ -50,14 +51,24 @@ exports.onLoad = async function ({ router }) {
   loadSettings()
 
   routeHelpers.setupAdminPageRoute(router, '/admin/plugins/rainbows', (req, res) => {
-    res.render('admin/plugins/rainbows', { title: 'Rainbows' })
+    res.render('admin/plugins/rainbows', { title: '[[rainbows:rainbows]]' })
   })
 
-  SocketAdmin.settings.syncRainbows = async function () {
-    await new Promise(resolve => settings.sync(resolve))
-    loadSettings()
-    // Parsed posts are cached, so drop them for the new settings to show.
-    postCache.reset()
+  // Every NodeBB process reloads the settings when they are saved in one.
+  pubsub.on(SYNC_EVENT, () => {
+    reloadSettings().catch(err => console.error('[rainbows] Could not reload the settings', err))
+  })
+
+  // The ACP page reads and saves the settings with these. NodeBB 4.17 took
+  // the client settings module's sync and persist away, so the page can't
+  // use those any more.
+  SocketAdmin.settings.getRainbows = async function () {
+    return currentSettings()
+  }
+
+  SocketAdmin.settings.setRainbows = async function (socket, data) {
+    await saveSettings(data && data.settings)
+    return currentSettings()
   }
 
   SocketPlugins.rainbows = {
@@ -73,6 +84,59 @@ exports.onLoad = async function ({ router }) {
       return { topics: await colorTopics(tids, socket.uid) }
     }
   }
+}
+
+const SYNC_EVENT = 'nodebb-plugin-rainbows:sync'
+
+const SWITCHES = ['postsEnabled', 'postsModsOnly', 'tagsEnabled', 'topicsEnabled', 'topicsModsOnly']
+
+// A theme name is used as theme:{name} in a post's options, so it can only
+// have the characters those allow.
+const THEME_NAME = /^[\w#]+$/
+
+// A number setting, or def when it is not a number within min and max.
+function numberSetting (value, def, min, max) {
+  const number = parseInt(value, 10)
+  return Number.isNaN(number) || number < min || number > max ? def : number
+}
+
+function currentSettings () {
+  const current = {}
+
+  SWITCHES.forEach((key) => { current[key] = enabled(key) })
+  current.hueModifier = numberSetting(settings.get('hueModifier'), 0, 0, 360)
+  current.lumModifier = numberSetting(settings.get('lumModifier'), 40, 0, 80)
+  current.themes = Object.keys(themes).map(name => ({ name, value: themes[name] }))
+
+  return current
+}
+
+async function saveSettings (data) {
+  if (!data || typeof data !== 'object') throw new Error('[[error:invalid-data]]')
+
+  const saved = (Array.isArray(data.themes) ? data.themes : [])
+    .map(theme => ({ name: String((theme && theme.name) || '').trim(), value: String((theme && theme.value) || '').trim() }))
+    .filter(theme => theme.name)
+
+  const invalid = saved.find(theme => !THEME_NAME.test(theme.name))
+  if (invalid) throw new Error('[[rainbows:admin.invalid-theme-name, ' + validator.escape(invalid.name) + ']]')
+
+  SWITCHES.forEach((key) => { settings.set(key, data[key] ? 1 : 0) })
+  settings.set('hueModifier', numberSetting(data.hueModifier, 0, 0, 360))
+  settings.set('lumModifier', numberSetting(data.lumModifier, 40, 0, 80))
+  settings.set('themes', saved)
+
+  await new Promise((resolve, reject) => settings.persist(err => (err ? reject(err) : resolve())))
+
+  pubsub.publish(SYNC_EVENT, {})
+}
+
+// Reads the settings again from the database.
+async function reloadSettings () {
+  await new Promise(resolve => settings.sync(resolve))
+  loadSettings()
+  // Parsed posts are cached, so drop them for the new settings to show.
+  postCache.reset()
 }
 
 function loadSettings () {
@@ -142,14 +206,14 @@ exports.adminHeader = async function (header) {
   header.plugins.push({
     route: '/plugins/rainbows',
     icon: 'fa-rainbow',
-    name: 'Rainbows'
+    name: '[[rainbows:rainbows]]'
   })
 
   return header
 }
 
 exports.composerFormatting = async function (payload) {
-  if (parseInt(settings.get('postsEnabled'), 10) === 1) {
+  if (enabled('postsEnabled')) {
     payload.options.push({ name: 'rainbows', title: '[[rainbows:rainbows]]', className: 'fa fa-rainbow' })
   }
 
@@ -342,7 +406,11 @@ function remove (content) {
 
 const usesColors = text => !!text && String(text).search(regex) !== -1
 
-const enabled = key => parseInt(settings.get(key), 10) === 1
+// Saved as 1 or 0. Older versions of the ACP page may have saved true/false.
+const enabled = (key) => {
+  const value = settings.get(key)
+  return value === true || value === 'true' || value === 'on' || parseInt(value, 10) === 1
+}
 
 exports.parseRaw = async function (content) {
   return parse(content)
@@ -432,10 +500,10 @@ exports.configGet = async function (data) {
     tagsEnabled: enabled('tagsEnabled'),
     topicsEnabled: enabled('topicsEnabled'),
     topicsModsOnly: enabled('topicsModsOnly'),
-    hueModifier: parseInt(settings.get('hueModifier'), 10) || 0,
-    lumModifier: parseInt(settings.get('lumModifier'), 10) || 40,
+    hueModifier: numberSetting(settings.get('hueModifier'), 0, 0, 360),
+    lumModifier: numberSetting(settings.get('lumModifier'), 40, 0, 80),
     // Names only, for the composer dialog. The colours stay on the server.
-    themes: Object.keys(themes).filter(name => /^[\w#]+$/.test(name))
+    themes: Object.keys(themes).filter(name => THEME_NAME.test(name))
   }
 
   return data
