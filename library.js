@@ -499,7 +499,25 @@ async function coloredTitle (topic) {
   if (!topic || !usesColors(topic.title)) return null
   if (!(await canColorTitle(topic.uid, topic.cid))) return null
 
-  return parse(validator.escape(String(topic.title)))
+  return parse(withEmoji(validator.escape(String(topic.title)), topic.titleEmoji))
+}
+
+// Puts federated custom emoji in an escaped title, as NodeBB's
+// renderShortcodeEmoji helper does. The images are passed over when colouring.
+function withEmoji (title, titleEmoji) {
+  if (!Array.isArray(titleEmoji)) return title
+
+  titleEmoji.forEach(({ clean, hostname } = {}) => {
+    if (!clean || !hostname) return
+
+    const code = ':' + clean + ':'
+    const src = '/emoji/ap/' + encodeURIComponent(clean) + '/' + encodeURIComponent(hostname)
+    const img = '<img class="not-responsive emoji" src="' + validator.escape(src) + '" title="' + validator.escape(code) + '" />'
+
+    title = title.split(validator.escape(code)).join(img)
+  })
+
+  return title
 }
 
 async function colorTopics (tids, uid) {
@@ -507,7 +525,7 @@ async function colorTopics (tids, uid) {
 
   tids = await privileges.topics.filterTids('topics:read', tids, uid)
 
-  const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title']))
+  const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title', 'titleEmoji']))
     .filter(topic => topic && usesColors(topic.title))
 
   const colored = await Promise.all(topicsData.map(async (topic) => {
