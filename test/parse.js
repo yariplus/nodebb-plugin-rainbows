@@ -112,3 +112,25 @@ describe('cleaning titles', function () {
     assert.strictEqual(rainbows.lumModifier, 0)
   })
 })
+
+describe('composer preview', function () {
+  const preview = (text, uid = 1) => process.mainModule.require('./src/socket.io/plugins').rainbows.colorPost({ uid }, text)
+
+  before(async function () {
+    await lib.onLoad({ router: {} })
+  })
+
+  it('colours escaped text and adds no html of its own', async function () {
+    const html = await preview('~[<b>a</b>&]~(red,blue)')
+    assert.ok(!html.includes('<b>'))
+    assert.strictEqual(plain(html), '<span class="rainbowified">&lt;b&gt;a&lt;&#x2F;b&gt;&amp;</span>')
+  })
+
+  it('is only for signed-in users', async function () {
+    await assert.rejects(preview('~[a]~', 0))
+  })
+
+  it('refuses long text', async function () {
+    await assert.rejects(preview('~[' + 'a'.repeat(3000) + ']~'))
+  })
+})

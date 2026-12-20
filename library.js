@@ -80,15 +80,17 @@ exports.onLoad = async function ({ app, router }) {
   }
 
   SocketPlugins.rainbows = {
-    // Preview for the composer dialog: a short piece of text, for a user who
-    // can write posts.
+    // Preview for the composer dialog: a short piece of text, for a signed-in
+    // user. The text is escaped and coloured, nothing more. It is not run
+    // through the forum's parsers, which other plugins hook into and which
+    // this would otherwise open to anyone who can sign in.
     colorPost: async function (socket, data) {
       if (!socket.uid || socket.uid <= 0 || !enabled('postsEnabled')) throw new Error('[[error:no-privileges]]')
 
       const text = String(data || '')
       if (text.length > MAX_PREVIEW) throw new Error('[[error:invalid-data]]')
 
-      return await plugins.hooks.fire('filter:parse.raw', text)
+      return parse(validator.escape(text))
     },
     // Resolves with { topics: [{ tid, title }] }, the coloured titles of those
     // of the given topics that the user can read and that use colours.
