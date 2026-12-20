@@ -8,7 +8,9 @@ const settingsStore = {
     { name: 'flutter', value: 'magenta,yellow' },
     { name: 'loop', value: 'theme:loop' },
     { name: 'ping', value: 'theme:pong' },
-    { name: 'pong', value: 'theme:ping,red' }
+    { name: 'pong', value: 'theme:ping,red' },
+    // Each refers to the next twice: 2^30 steps if nothing stops it.
+    ...Array.from({ length: 30 }, (x, i) => ({ name: 'tree' + i, value: 'theme:tree' + (i + 1) + ',theme:tree' + (i + 1) }))
   ],
   postsEnabled: 1,
   postsModsOnly: 0,
@@ -34,6 +36,7 @@ const stubs = {
   './src/socket.io/admin': { settings: {} },
   './src/socket.io/plugins': {},
   './src/posts/cache': { reset () {} },
+  './src/user': { isAdminOrGlobalMod: async () => false, isModerator: async () => false },
   validator: require('validator')
 }
 
