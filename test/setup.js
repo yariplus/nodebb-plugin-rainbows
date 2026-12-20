@@ -1,7 +1,7 @@
 'use strict'
 
-// library.js loads NodeBB's modules through require.main.require. Only the
-// settings object is needed to colour text, the rest are stubs.
+// library.js loads NodeBB modules via require.main.require. Colouring only
+// needs settings, so everything else is stubbed.
 
 const settingsStore = {
   themes: [
@@ -37,8 +37,8 @@ const stubs = {
   validator: require('validator')
 }
 
-// Mocha may load the tests as ES modules, with no main module to hang the
-// stubs on. Modules loaded after this see this one as require.main.
+// Mocha can load tests as ES modules, which leaves no require.main to hang
+// the stubs on, so fake one if needed.
 if (!process.mainModule) process.mainModule = { require: null }
 process.mainModule.require = id => stubs[id] || {}
 

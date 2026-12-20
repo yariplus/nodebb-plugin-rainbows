@@ -34,7 +34,7 @@ Options go in parentheses, separated by commas. With `-= =-` they come first, wi
 | A color | Adds that color to the rainbow. Any CSS color name or hex code such as `#ff69b4`. With no colors, the full rainbow is used. |
 | `range:{number}` | Repeats the colors every `{number}` characters instead of stretching them over the whole text. |
 | `bg:{color}` | Puts the background color `{color}` behind the text. A color name or a hex code. |
-| `mirror` | Runs the colors there and back again, so `red,blue,mirror` goes red, blue, red. |
+| `mirror` | Repeats the colors in reverse at the end, so `red,blue,mirror` goes red, blue, red. |
 | `theme:{name}` | Uses the colors and options saved as the theme `{name}`. |
 
 ### Examples
