@@ -44,6 +44,9 @@ const regex = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/gm
 // Topics coloured per request by the colorTopics socket call.
 const MAX_TOPICS = 100
 
+// Longest text the composer dialog may ask to preview.
+const MAX_PREVIEW = 2000
+
 exports.onLoad = async function ({ router }) {
   await new Promise((resolve) => {
     settings = new Settings('rainbows', '1.2.0', defaultSettings, resolve)
@@ -72,9 +75,15 @@ exports.onLoad = async function ({ router }) {
   }
 
   SocketPlugins.rainbows = {
-    // Preview for the composer dialog.
+    // Preview for the composer dialog: a short piece of text, for a user who
+    // can write posts.
     colorPost: async function (socket, data) {
-      return await plugins.hooks.fire('filter:parse.raw', String(data || ''))
+      if (!socket.uid || socket.uid <= 0 || !enabled('postsEnabled')) throw new Error('[[error:no-privileges]]')
+
+      const text = String(data || '')
+      if (text.length > MAX_PREVIEW) throw new Error('[[error:invalid-data]]')
+
+      return await plugins.hooks.fire('filter:parse.raw', text)
     },
     // Resolves with { topics: [{ tid, title }] }, the coloured titles of those
     // of the given topics that the user can read and that use colours.
@@ -412,13 +421,40 @@ const enabled = (key) => {
   return value === true || value === 'true' || value === 'on' || parseInt(value, 10) === 1
 }
 
+// May the user use colours in posts, signatures and chats? cid is the
+// category of the post, if there is one.
+async function canColor (uid, cid) {
+  if (!enabled('postsEnabled')) return false
+  if (!enabled('postsModsOnly')) return true
+
+  return await hasPerms(uid, cid)
+}
+
+// Chat messages, category and group descriptions, and more go through here,
+// with no word of who wrote them. "Moderators only" is checked for chats in
+// parseChat below, the rest are written by admins and moderators.
 exports.parseRaw = async function (content) {
-  return parse(content)
+  if (!usesColors(content)) return content
+
+  return enabled('postsEnabled') ? parse(content) : remove(content)
+}
+
+// Chats are parsed with filter:parse.raw first. When the author may not use
+// colours, the message is parsed again without them.
+exports.parseChat = async function (data) {
+  if (!data || !usesColors(data.message) || !enabled('postsModsOnly')) return data
+  if (await canColor(data.fromuid)) return data
+
+  data.parsedMessage = await plugins.hooks.fire('filter:parse.raw', remove(data.message))
+
+  return data
 }
 
 exports.parseSignature = async function (data) {
-  if (data && data.userData && data.userData.signature) {
-    data.userData.signature = enabled('postsEnabled') ? parse(data.userData.signature) : remove(data.userData.signature)
+  const userData = data && data.userData
+
+  if (userData && usesColors(userData.signature)) {
+    userData.signature = (await canColor(userData.uid)) ? parse(userData.signature) : remove(userData.signature)
   }
 
   return data
@@ -441,7 +477,7 @@ exports.parsePost = async function (data) {
 
   if (allowed && enabled('postsModsOnly')) {
     const cid = postData.cid || (postData.tid ? await topics.getTopicField(postData.tid, 'cid') : null)
-    allowed = await hasPerms(postData.uid, cid)
+    allowed = await canColor(postData.uid, cid)
   }
 
   postData.content = allowed ? parse(postData.content) : remove(postData.content)
