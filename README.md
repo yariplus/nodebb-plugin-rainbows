@@ -60,6 +60,10 @@ A colored topic title. Put the markers in the title when you write the topic:
 
     -=Welcome to the forum=- please read the rules
 
+### Limits
+
+Each colored character adds some HTML to the page, so one post gets at most about 2,000 colored pieces. When a post has more rainbow text than that, neighboring characters share a color (on long text this looks the same), and any rainbow that still doesn't fit is shown without colors. A rainbow uses at most 100 colors.
+
 ## Settings and Themes
 
 The plugin's settings are in the ACP under **Plugins > Rainbows**.

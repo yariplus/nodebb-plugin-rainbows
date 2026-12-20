@@ -4,7 +4,6 @@
 const NodeBB = module => require.main.require(module)
 const user = NodeBB('./src/user')
 const topics = NodeBB('./src/topics')
-const plugins = NodeBB('./src/plugins')
 const privileges = NodeBB('./src/privileges')
 const postCache = NodeBB('./src/posts/cache')
 const pubsub = NodeBB('./src/pubsub')
@@ -16,8 +15,11 @@ const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
 
-// name -> theme options
+// name -> theme options, as saved
 let themes = Object.create(null)
+
+// name -> the theme's options with theme:name references followed
+let themeOptions = Object.create(null)
 
 // Default settings
 const defaultSettings = {
@@ -37,9 +39,6 @@ const defaultSettings = {
 
 // Settings object
 let settings
-
-// Capture rainbow format: -=text=- or ~[text]~(options)
-const regex = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/gm
 
 // Max topics per colorTopics socket call.
 const MAX_TOPICS = 100
@@ -132,7 +131,7 @@ async function saveSettings (data) {
     .filter(theme => theme.name)
 
   const invalid = saved.find(theme => !THEME_NAME.test(theme.name))
-  if (invalid) throw new Error('[[rainbows:admin.invalid-theme-name, ' + validator.escape(invalid.name) + ']]')
+  if (invalid) throw new Error('[[rainbows:admin.invalid-theme-name, ' + escapeArg(invalid.name) + ']]')
 
   SWITCHES.forEach((key) => { settings.set(key, data[key] ? 1 : 0) })
   settings.set('hueModifier', numberSetting(data.hueModifier, 0, 0, 360))
@@ -143,6 +142,10 @@ async function saveSettings (data) {
 
   pubsub.publish(SYNC_EVENT, {})
 }
+
+// Escape text for use as a translation argument, so brackets, commas and %
+// in it can't add their own translations or arguments.
+const escapeArg = text => validator.escape(String(text)).replace(/[[\],%]/g, char => '&#' + char.charCodeAt(0) + ';')
 
 // Re-read settings from the db.
 async function reloadSettings () {
@@ -158,6 +161,42 @@ function loadSettings () {
   ;(Array.isArray(saved) ? saved : []).forEach(function (theme) {
     if (theme && theme.name) themes[theme.name] = theme.value
   })
+
+  themeOptions = Object.create(null)
+  Object.keys(themes).forEach((name) => { themeOptions[name] = expandTheme(name) })
+}
+
+// Limits on how far a theme expands, so themes that refer to each other
+// many times can't make every rainbow do lots of work.
+const MAX_THEME_OPTIONS = 64
+const MAX_THEME_STEPS = 1000
+
+// List a theme's options, replacing theme:name with that theme's options.
+// Themes that refer back to themselves (directly or not) are skipped.
+function expandTheme (name) {
+  const options = []
+  const seen = new Set()
+  let steps = 0
+
+  const walk = (themeName) => {
+    if (themes[themeName] === undefined || seen.has(themeName)) return
+    seen.add(themeName)
+
+    for (const option of String(themes[themeName]).replace(/ */g, '').split(',')) {
+      if (++steps > MAX_THEME_STEPS || options.length >= MAX_THEME_OPTIONS) break
+      if (option === '') continue
+
+      const parts = option.split(':')
+      if (parts.length > 1 && parts[0] === 'theme') walk(parts[1])
+      else options.push(option)
+    }
+
+    seen.delete(themeName)
+  }
+
+  walk(name)
+
+  return options
 }
 
 async function hasPerms (uid, cid) {
@@ -172,9 +211,11 @@ async function hasPerms (uid, cid) {
 // Only allow colour names and hex codes, since this goes into a style attribute.
 const isColor = value => /^(?:#[\da-f]{3,8}|[a-z]+)$/i.test(value)
 
-// Parse one option into options. Themes are expanded recursively; `seen`
-// guards against themes that reference themselves (directly or not).
-function readOption (options, option, seen) {
+// Most colours one rainbow can have. More would only be squeezed together.
+const MAX_COLOURS = 100
+
+// Parse one option into options.
+function readOption (options, option) {
   option = option.split(':')
   if (option.length > 1) {
     switch (option[0]) {
@@ -183,20 +224,9 @@ function readOption (options, option, seen) {
         options.range = Math.floor(parseInt(option[1]))
         options.range = options.range > -1 && options.range < 9000 ? options.range : 0
         break
-      case 'theme': {
-        const name = option[1]
-        seen = seen || new Set()
-        if (themes[name] && !seen.has(name)) {
-          seen.add(name)
-          String(themes[name]).replace(/ */g, '').split(',').forEach(function (val) {
-            if (val !== '') {
-              readOption(options, val, seen)
-            }
-          })
-          seen.delete(name)
-        }
+      case 'theme':
+        ;(themeOptions[option[1]] || []).forEach(value => readOption(options, value))
         break
-      }
       case 'bg':
       case 'bgcolor':
         if (isColor(option[1])) options.bgcolor = option[1]
@@ -207,7 +237,7 @@ function readOption (options, option, seen) {
   } else {
     if (option[0] === 'mirror') {
       options.mirror = true
-    } else {
+    } else if (options.colors.length < MAX_COLOURS) {
       options.colors.push(option[0])
     }
   }
@@ -231,119 +261,304 @@ exports.composerFormatting = async function (payload) {
   return payload
 }
 
+// Finding rainbows
+//
+// Everything here runs in linear time. The old version used
+// /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/g, which slowed to
+// seconds on long text with many openers and no closers, and anyone can
+// send text through filter:parse.raw (the composer preview has no limit).
+
+const OPTION_CHAR = /[\w:,# ]/
+
+// Find the rainbows in text, left to right: -=text=- or ~[text]~(options).
+// Gives the same matches as the old regex. Each one is
+// { start, end, contentStart, contentEnd, options }, where options is the
+// text between the brackets, or ''. With first set, stops at the first one.
+function findRainbows (text, first) {
+  const found = []
+  let offset = 0
+
+  // A rainbow can't contain \0, so look at each stretch between them.
+  for (const part of text.split('\0')) {
+    findIn(part, offset, found, first)
+    if (first && found.length) break
+    offset += part.length + 1
+  }
+
+  return found
+}
+
+function findIn (text, offset, found, first) {
+  let pos = 0
+  let dash = true
+  let tilde = true
+
+  while (dash || tilde) {
+    const a = dash ? text.indexOf('-=', pos) : -1
+    const b = tilde ? text.indexOf('~[', pos) : -1
+    dash = a !== -1
+    tilde = b !== -1
+    if (!dash && !tilde) return
+
+    const isDash = dash && (!tilde || a < b)
+    const start = isDash ? a : b
+    const close = text.indexOf(isDash ? '=-' : ']~', start + 3)
+
+    // No closer after this opener means none after any later opener of the
+    // same kind either, so stop looking for that kind.
+    if (close === -1) {
+      if (isDash) dash = false
+      else tilde = false
+      continue
+    }
+
+    let end = close + 2
+    let contentStart = start + 2
+    let options = ''
+
+    if (isDash) {
+      // -=(options)text=-
+      if (text[start + 2] === '(') {
+        let i = start + 3
+        while (i < close && OPTION_CHAR.test(text[i])) i++
+        if (i > start + 3 && i < close && text[i] === ')') {
+          options = text.slice(start + 3, i)
+          contentStart = i + 1
+        }
+      }
+    } else if (text[end] === '(') {
+      // ~[text]~(options)
+      let i = end + 1
+      while (i < text.length && OPTION_CHAR.test(text[i])) i++
+      if (text[i] === ')') {
+        options = text.slice(end + 1, i)
+        end = i + 1
+      }
+    }
+
+    found.push({ start: offset + start, end: offset + end, contentStart: offset + contentStart, contentEnd: offset + close, options })
+    if (first) return
+    pos = end
+  }
+}
+
+// Find the tags and code blocks in html, as [start, end] pairs in order.
+// Markers are only looked for outside them, and they're passed through
+// uncoloured.
+function htmlRanges (html) {
+  const ranges = []
+  const lastGt = html.lastIndexOf('>')
+  const closers = { pre: /<\/pre>/gi, code: /<\/code>/gi }
+  const nextClose = { pre: -1, code: -1 }
+  let nul = -1
+  let pos = 0
+
+  while (true) {
+    const lt = html.indexOf('<', pos)
+    // A < with no > after it isn't a tag.
+    if (lt === -1 || lt > lastGt) break
+
+    let end = html.indexOf('>', lt) + 1
+    const name = codeTag(html, lt)
+
+    if (name) {
+      // The block runs to the first closing tag, unless there's a \0 first.
+      // Remember where that was so the same stretch isn't searched twice.
+      if (nextClose[name] !== null && nextClose[name] < end) {
+        closers[name].lastIndex = end
+        const match = closers[name].exec(html)
+        nextClose[name] = match ? match.index : null
+      }
+      if (nul !== null && nul < end) {
+        nul = html.indexOf('\0', end)
+        if (nul === -1) nul = null
+      }
+
+      const close = nextClose[name]
+      if (close !== null && (nul === null || nul > close)) end = close + name.length + 3
+    }
+
+    ranges.push([lt, end])
+    pos = end
+  }
+
+  return ranges
+}
+
+function codeTag (html, at) {
+  const match = /^<(pre|code)\b/i.exec(html.slice(at, at + 6))
+  return match ? match[1].toLowerCase() : null
+}
+
+// Blank out the ranges (keeping the same length) so markers are only
+// matched in visible text.
+function mask (text, ranges) {
+  let masked = ''
+  let last = 0
+
+  ranges.forEach(([start, end]) => {
+    masked += text.slice(last, start) + '\u0001'.repeat(end - start)
+    last = end
+  })
+
+  return masked + text.slice(last)
+}
+
 // Split a rainbow's content into html (passed through) and characters (to
 // colour). A "character" is a grapheme: an emoji, a letter plus accents, or
-// an entity like &amp;. Code blocks are passed through untouched, and
+// an entity like &amp;. Tags and code blocks come from htmlRanges, and
 // whitespace is kept as-is.
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
-const codeBlock = /^<(pre|code)\b[^>]*>[^\0]*?<\/\1>/i
+const SPACE_OR_ENTITY = /(\s+)|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/gi
 
-function tokenize (content) {
+function tokenize (text, from, to, ranges) {
   const tokens = []
-  let rest = content
+  let pos = from
+  let r = 0
 
-  while (rest.length) {
-    let match
+  while (r < ranges.length && ranges[r][1] <= from) r++
 
-    if ((match = rest.match(/^\s+/))) {
-      tokens.push({ type: 'space', text: match[0] })
-    } else if ((match = rest.match(codeBlock))) {
-      tokens.push({ type: 'html', text: match[0] })
-    } else if ((match = rest.match(/^<[^>]*>/))) {
-      tokens.push({ type: 'html', text: match[0] })
-    } else if ((match = rest.match(/^&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/i))) {
-      tokens.push({ type: 'character', text: match[0] })
+  while (pos < to) {
+    if (r < ranges.length && ranges[r][0] === pos) {
+      tokens.push({ type: 'html', text: text.slice(ranges[r][0], ranges[r][1]) })
+      pos = ranges[r][1]
+      r++
     } else {
-      // Only segment a short slice, since a tag or entity may come next.
-      const { segment } = segmenter.segment(rest.slice(0, 64))[Symbol.iterator]().next().value
-      match = [segment]
-      tokens.push({ type: 'character', text: segment })
+      const next = r < ranges.length && ranges[r][0] < to ? ranges[r][0] : to
+      tokenizeText(text.slice(pos, next), tokens)
+      pos = next
     }
-
-    rest = rest.slice(match[0].length)
   }
 
   return tokens
 }
 
-// Blank out tags and code blocks (keeping the same length) so markers are
-// only matched in visible text.
-function mask (html) {
-  const blank = text => '\u0001'.repeat(text.length)
+// Printable ASCII other than space and &: one character per char.
+const PLAIN = /^[!-%'-~]*$/
 
-  return html
-    .replace(/<(pre|code)\b[^>]*>[^\0]*?<\/\1>/gi, blank)
-    .replace(/<[^>]*>/g, blank)
-}
-
-// Replace each rainbow in text with fn(rainbow). Matches come from the
-// masked text, content from the real one. Build the string by hand: using
-// String.replace here would expand $', $` and $& in user content (see #24).
-function eachRainbow (text, fn) {
-  text = String(text)
-
-  let result = ''
+// Split text with no tags in it into whitespace and characters.
+function tokenizeText (text, tokens) {
   let last = 0
 
-  for (const match of mask(text).matchAll(regex)) {
-    const end = match.index + match[0].length
-    result += text.slice(last, match.index) + fn(text.slice(match.index, end))
-    last = end
+  const characters = (end) => {
+    const piece = text.slice(last, end)
+
+    if (PLAIN.test(piece)) {
+      for (const char of piece) tokens.push({ type: 'character', text: char })
+    } else {
+      for (const { segment } of segmenter.segment(piece)) tokens.push({ type: 'character', text: segment })
+    }
   }
 
-  return result + text.slice(last)
+  for (const match of text.matchAll(SPACE_OR_ENTITY)) {
+    if (match.index > last) characters(match.index)
+    tokens.push({ type: match[1] ? 'space' : 'character', text: match[0] })
+    last = match.index + match[0].length
+  }
+
+  if (text.length > last) characters(text.length)
 }
+
+// Roughly how many characters a rainbow has, without splitting it into
+// tokens: everything but whitespace and masked html, counting a surrogate
+// pair once. Can count a few too many, which is fine for sharing colours.
+function countCharacters (masked, from, to) {
+  let count = 0
+
+  for (let i = from; i < to; i++) {
+    const code = masked.charCodeAt(i)
+    if (code === 1 || code === 32 || (code >= 9 && code <= 13) || (code >= 0xdc00 && code <= 0xdfff)) continue
+    count++
+  }
+
+  return count
+}
+
+// Colouring
+//
+// Each coloured character gets its own span, so colouring can make text
+// many times longer. To stop a long post (or a composer preview) from
+// growing without limit, one parse writes at most MAX_SPANS spans. Long
+// rainbows share each colour between a few characters to fit, and any
+// rainbow that still doesn't fit is shown plain.
+const MAX_SPANS = 2000
+
+// How many colour spans to aim for when sharing colours. Leaves some room
+// for the spans around each run of characters.
+const SHARED_SPANS = 1500
 
 function parse (text) {
   if (!text) return text
 
-  return eachRainbow(text, colour)
+  text = String(text)
+
+  const ranges = htmlRanges(text)
+  const masked = mask(text, ranges)
+  const rainbows = findRainbows(masked)
+
+  if (!rainbows.length) return text
+
+  const characters = rainbows.reduce((total, rainbow) => total + countCharacters(masked, rainbow.contentStart, rainbow.contentEnd), 0)
+  const perColour = Math.max(1, Math.ceil(characters / SHARED_SPANS))
+
+  let budget = MAX_SPANS
+  let result = ''
+  let last = 0
+  let r = 0
+
+  // Build the string by hand: using String.replace here would expand $',
+  // $` and $& in user content (see #24).
+  rainbows.forEach((rainbow) => {
+    let html = text.slice(rainbow.start, rainbow.end)
+
+    // Each run of characters between tags needs its own spans, so a rainbow
+    // with more tags in it than spans left can't fit.
+    let tags = 0
+    while (r < ranges.length && ranges[r][0] < rainbow.start) r++
+    while (r < ranges.length && ranges[r][0] < rainbow.end) { tags++; r++ }
+
+    const prepared = budget > 0 && tags < budget ? prepare(text, rainbow, ranges) : undefined
+
+    if (prepared !== null) {
+      const coloured = prepared ? render(prepared, perColour) : null
+
+      if (coloured && coloured.spans <= budget) {
+        html = coloured.html
+        budget -= coloured.spans
+      } else {
+        // Out of spans: show the rest plain.
+        html = text.slice(rainbow.contentStart, rainbow.contentEnd)
+        budget = 0
+      }
+    }
+
+    result += text.slice(last, rainbow.start) + html
+    last = rainbow.end
+  })
+
+  return result + text.slice(last)
 }
 
-// Colour one rainbow. Returns it unchanged if there's nothing to colour.
-function colour (matchedString) {
-  const rainbow = new RainbowVis()
-
-  let matchedParts
-  let matchedContent
-  let matchedOptions
-  let characters
-
-  let options = {
+// Read a rainbow's options and split its content into tokens. Returns null
+// if there's nothing to colour or a colour isn't valid, so the rainbow is
+// left as it is.
+function prepare (text, rainbow, ranges) {
+  const options = {
     range: 0,
     colors: [],
     bgcolor: '',
     mirror: false
   }
 
-  if (matchedString.match(/^-=/)) {
-    matchedParts = matchedString.slice(2, matchedString.length - 2)
-    matchedParts = matchedParts.match(/^(?:\(([\w\d:,# ]+?)\))?([^\0]*)$/)
-    matchedContent = matchedParts[2]
-    matchedOptions = matchedParts[1]
-  } else {
-    matchedParts = matchedString.slice(1)
-    matchedParts = matchedParts.match(/^\[([^\0]+?)\]~(?:\(([\w\d:,# ]*?)\))?$/)
-    matchedContent = matchedParts[1]
-    matchedOptions = matchedParts[2]
-  }
+  rainbow.options.replace(/ +/g, '').split(',').forEach(option => {
+    if (option !== '') readOption(options, option)
+  })
 
-  if (matchedOptions) {
-    matchedOptions = matchedOptions.replace(/ +/g, '').split(',')
+  const tokens = tokenize(text, rainbow.contentStart, rainbow.contentEnd, ranges)
+  const characters = tokens.filter(token => token.type === 'character').length
 
-    matchedOptions.forEach(option => {
-      if (option !== '') {
-        readOption(options, option)
-      }
-    })
-  }
-
-  const tokens = tokenize(matchedContent)
-
-  characters = tokens.filter(token => token.type === 'character').length
-
-  if (!characters) return matchedString
+  if (!characters) return null
 
   const ownColors = options.colors.length > 0
 
@@ -353,66 +568,135 @@ function colour (matchedString) {
   // mirror: red,blue -> red,blue,red
   if (options.mirror) options.colors = options.colors.concat(options.colors.slice(0, -1).reverse())
 
+  const vis = new RainbowVis()
+
+  try {
+    vis.setSpectrumByArray(options.colors)
+  } catch (e) {
+    return null
+  }
+
+  return { options, ownColors, tokens, characters, vis }
+}
+
+// Write the html for one rainbow, sharing each colour between perColour
+// characters. Returns { html, spans }.
+function render ({ options, ownColors, tokens, characters, vis }, perColour) {
+  const steps = Math.ceil(characters / perColour)
+
+  // Number of colour steps before the gradient repeats.
+  let range
   if (options.range === 0) {
     // Stretch over the whole text. The default rainbow always shows every
     // colour, even on short text; custom colours get squeezed to fit.
-    options.range = Math.max(characters, ownColors ? 2 : options.colors.length)
+    range = Math.max(steps, ownColors ? 2 : options.colors.length)
   } else {
-    options.range = Math.max(options.range, options.colors.length)
+    range = Math.max(Math.ceil(options.range / perColour), options.colors.length)
   }
 
-  try {
-    rainbow.setSpectrumByArray(options.colors)
-  } catch (e) {
-    return matchedString
-  }
-
-  rainbow.setNumberRange(0, options.range - 1)
+  vis.setNumberRange(0, range - 1)
 
   // Wrap each run of characters separately so spans never cross tags, e.g.
   // when a rainbow spans two paragraphs or ends inside a link.
   const open = '<span class="rainbowified"' + (options.bgcolor ? ' style="background-color:' + options.bgcolor + '"' : '') + '>'
 
-  let parsed = ''
-  let offset = 0
+  let html = ''
+  let spans = 0
   let inRun = false
+  let step = -1 // colour step of the open colour span, or -1
+  let space = '' // whitespace not written yet
+  let offset = 0
+
+  const closeColour = () => {
+    if (step !== -1) html += '</span>'
+    step = -1
+  }
 
   tokens.forEach((token) => {
-    if (token.type === 'character') {
-      if (!inRun) parsed += open
-      inRun = true
-      parsed += '<span style="color:#' + rainbow.colourAt(offset % options.range) + '">' + token.text + '</span>'
+    if (token.type === 'space') {
+      if (inRun) space += token.text
+      else html += token.text
+    } else if (token.type === 'character') {
+      if (!inRun) {
+        html += open
+        spans++
+        inRun = true
+      }
+
+      const at = Math.floor(offset / perColour)
+
+      if (at !== step) {
+        closeColour()
+        html += space + '<span style="color:#' + vis.colourAt(at % range) + '">'
+        spans++
+        step = at
+      } else {
+        html += space
+      }
+
+      space = ''
+      html += token.text
       offset++
-    } else if (token.type === 'space') {
-      parsed += token.text
     } else {
-      if (inRun) parsed += '</span>'
+      closeColour()
+      html += space
+      space = ''
+      if (inRun) html += '</span>'
       inRun = false
-      parsed += token.text
+      html += token.text
     }
   })
 
-  if (inRun) parsed += '</span>'
+  closeColour()
+  html += space
+  if (inRun) html += '</span>'
 
-  return parsed
+  return { html, spans }
 }
 
-// Strip the markers and options from a rainbow, leaving the plain text.
-function contentOf (matchedString) {
-  if (matchedString.startsWith('-=')) {
-    return matchedString.slice(2, -2).replace(/^\([\w\d:,# ]+?\)/, '')
-  }
+// Stripping
 
-  return matchedString.slice(2, matchedString.lastIndexOf(']~'))
+// Whether joining a and b makes [[ or ]]. NodeBB uses those for
+// translations and escapes them in titles and notifications, so taking
+// markers out mustn't create new ones.
+const makesBrackets = (a, b) => (a === '[' || a === ']') && a === b
+
+// Take the markers and options out of every rainbow in text, leaving the
+// plain text. html is whether text is html, in which case markers in tags
+// and code are left alone. A rainbow is left whole if taking its markers out
+// would join brackets into [[ or ]].
+function strip (text, html) {
+  if (!text) return text
+
+  text = String(text)
+
+  const rainbows = findRainbows(html ? mask(text, htmlRanges(text)) : text)
+
+  let result = ''
+  let last = 0
+
+  rainbows.forEach((rainbow) => {
+    const before = text.slice(last, rainbow.start)
+    const content = text.slice(rainbow.contentStart, rainbow.contentEnd)
+    const previous = before ? before.slice(-1) : result.slice(-1)
+    const next = text.charAt(rainbow.end)
+
+    const joinsBrackets = content
+      ? makesBrackets(previous, content[0]) || makesBrackets(content.slice(-1), next)
+      : makesBrackets(previous, next)
+
+    result += before + (joinsBrackets ? text.slice(rainbow.start, rainbow.end) : content)
+    last = rainbow.end
+  })
+
+  return result + text.slice(last)
 }
 
 function remove (content) {
-  if (!content) return content
-
-  return eachRainbow(content, contentOf)
+  return strip(content, true)
 }
 
-const usesColors = text => !!text && String(text).search(regex) !== -1
+const usesColors = text => !!text && findRainbows(String(text), true).length > 0
 
 // Stored as 1/0, but older ACP versions may have saved true/false.
 const enabled = (key) => {
@@ -438,15 +722,27 @@ exports.parseRaw = async function (content) {
   return enabled('postsEnabled') ? parse(content) : remove(content)
 }
 
-// Chats already went through filter:parse.raw. If the author isn't allowed
-// colours, re-parse the message with the markers stripped.
+// Chats already went through filter:parse.raw, which coloured them. If the
+// author isn't allowed colours, take the colour spans back out. (Stripping
+// the markers and parsing again doesn't work: stripping -=-=a=-=- once
+// leaves -=a=-, which would get coloured.)
 exports.parseChat = async function (data) {
-  if (!data || !usesColors(data.message) || !enabled('postsModsOnly')) return data
+  if (!data || typeof data.parsedMessage !== 'string' || !usesColors(data.message) || !enabled('postsModsOnly')) return data
   if (await canColor(data.fromuid)) return data
 
-  data.parsedMessage = await plugins.hooks.fire('filter:parse.raw', remove(data.message))
+  data.parsedMessage = uncolour(data.parsedMessage)
 
   return data
+}
+
+// The spans parse writes: a rainbowified span around colour spans and
+// whitespace, each colour span around text only.
+const rainbowSpan = /<span class="rainbowified"(?: style="background-color:#?\w+")?>((?:[^<]|<span style="color:#[\da-f]{6}">[^<]*<\/span>)*)<\/span>/g
+const colourSpan = /<span style="color:#[\da-f]{6}">([^<]*)<\/span>/g
+
+// Take the spans parse added back out of html, leaving the text.
+function uncolour (html) {
+  return html.replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
 }
 
 exports.parseSignature = async function (data) {
@@ -602,7 +898,7 @@ function cleanFeeds (req, res, next) {
 
   res.send = function (body) {
     if (typeof body === 'string' && usesColors(body)) {
-      body = body.replace(/(<title>)([^\0]*?)(<\/title>)/g, (match, open, title, close) => open + title.replace(regex, contentOf) + close)
+      body = cleanFeedTitles(body)
       res.set('Content-Length', Buffer.byteLength(body))
     }
 
@@ -610,6 +906,47 @@ function cleanFeeds (req, res, next) {
   }
 
   next()
+}
+
+// Strip the markers from every <title> in a feed.
+function cleanFeedTitles (xml) {
+  let result = ''
+  let pos = 0
+
+  while (true) {
+    const open = xml.indexOf('<title>', pos)
+    if (open === -1) break
+
+    const start = open + '<title>'.length
+    const close = xml.indexOf('</title>', start)
+    if (close === -1) break
+
+    result += xml.slice(pos, start) + cleanFeedTitle(xml.slice(start, close))
+    pos = close
+  }
+
+  return result + xml.slice(pos)
+}
+
+const CDATA_START = '<![CDATA['
+const CDATA_END = ']]>'
+
+// Feed titles are CDATA sections (the feed library splits one in two
+// wherever the title has ]]> in it) or escaped text. Strip the markers from
+// the text, not the XML: stripping -=]=- next to ]> would close the CDATA
+// early and let the rest of the title in as markup. So unwrap the CDATA,
+// strip, and wrap it again.
+function cleanFeedTitle (title) {
+  if (title.startsWith(CDATA_START) && title.endsWith(CDATA_END)) {
+    const sections = title.slice(CDATA_START.length, -CDATA_END.length).split(CDATA_END + CDATA_START)
+    if (sections.some(section => section.includes(CDATA_END))) return title
+
+    const text = strip(sections.join(''), false)
+    return CDATA_START + text.split(CDATA_END).join(']]' + CDATA_END + CDATA_START + '>') + CDATA_END
+  }
+
+  // Escaped text. Stripping can't add a < or &, so it stays escaped.
+  return title.includes('<') ? title : strip(title, false)
 }
 
 exports.renderHeader = async function (data) {

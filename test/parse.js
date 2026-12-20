@@ -134,3 +134,112 @@ describe('composer preview', function () {
     await assert.rejects(preview('~[' + 'a'.repeat(3000) + ']~'))
   })
 })
+
+describe('hardening', function () {
+  // The pattern the plugin used before, to check the new matching against.
+  const oldPattern = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/g
+  const oldContent = match => match.startsWith('-=')
+    ? match.slice(2, -2).replace(/^\([\w\d:,# ]+?\)/, '')
+    : match.slice(2, match.lastIndexOf(']~'))
+  const strip = async text => (await lib.cleanFederatedNote({ object: { name: text } })).object.name
+
+  before(async function () {
+    await lib.onLoad({ router: {} })
+  })
+
+  it('takes linear time on openers with no closers', async function () {
+    this.timeout(10000)
+    const start = Date.now()
+    for (const text of ['-=a'.repeat(300000), '~[a'.repeat(300000), '-=~[a'.repeat(200000), '<code>-=a'.repeat(100000), '<-=a'.repeat(200000)]) {
+      assert.strictEqual(await lib.parseRaw(text), text)
+      await strip(text)
+    }
+    assert.ok(Date.now() - start < 2000, 'took ' + (Date.now() - start) + 'ms')
+  })
+
+  it('finds the same rainbows as the old pattern', async function () {
+    const pieces = ['-=', '=-', '~[', ']~', '(', ')', 'red', ',', ':', '#', ' ', 'a', 'b', '\n', '\0', '-', '=', '~']
+    let seed = 1
+    const random = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+
+    for (let i = 0; i < 20000; i++) {
+      let text = ''
+      for (let n = 1 + random(25); n > 0; n--) text += pieces[random(pieces.length)]
+
+      const expected = text.replace(oldPattern, oldContent)
+      assert.strictEqual(await strip(text), expected, JSON.stringify(text))
+    }
+  })
+
+  it('limits how much colouring can grow a post', async function () {
+    this.timeout(10000)
+    const long = '<p>-=(range:2,red,blue)' + 'ab'.repeat(100000) + '=-</p>'
+    const tiny = '<p>' + '-=a=-'.repeat(40000) + '</p>'
+    const tags = '<p>-=' + '<em>a</em> '.repeat(20000) + '=-</p>'
+
+    for (const text of [long, tiny, tags]) {
+      const html = await lib.parseRaw(text)
+      assert.ok(html.length < text.length + 100000, html.length + ' chars from ' + text.length)
+      assert.ok(!/-=|=-/.test(html.replace(/<[^>]*>/g, '')), 'markers left in')
+    }
+  })
+
+  it('still colours every character of shorter rainbows', async function () {
+    const html = await lib.parseRaw('<p>-=' + 'a'.repeat(1000) + '=-</p>')
+    assert.strictEqual(html.match(/<span style="color:#/g).length, 1000)
+  })
+
+  it('does not let themes expand without limit', async function () {
+    this.timeout(5000)
+    assert.ok((await render('-=(theme:tree0)hi=-')).includes('rainbowified'))
+  })
+
+  it('does not join brackets into translation tokens when stripping', async function () {
+    const { data } = await lib.cleanNotification({ data: { bodyShort: '[[notifications:user-posted-to, bob, a [-=[global:home]=-] b]]' } })
+    assert.ok(!data.bodyShort.includes('[[global'), data.bodyShort)
+    assert.strictEqual(await strip('[-=x=-] and -=]=-'), '[x] and ]')
+  })
+
+  it('keeps feed titles inside their CDATA', async function () {
+    let middleware
+    await lib.onLoad({ app: { use: fn => { middleware = fn } }, router: {} })
+
+    const feedTitle = (title) => {
+      const xml = '<rss><channel><title><![CDATA[' + title.split(']]>').join(']]]]><![CDATA[>') + ']]></title></channel></rss>'
+      let sent
+      const res = { send: body => { sent = body }, set () {} }
+      middleware({ path: '/topic/1.rss' }, res, () => {})
+      res.send(xml)
+
+      // The title must still be CDATA sections only, with nothing between them.
+      const inner = sent.match(/<title>([^\0]*?)<\/title>/)[1]
+      assert.ok(/^<!\[CDATA\[[^\0]*\]\]>$/.test(inner), inner)
+      const sections = inner.slice(9, -3).split(']]><![CDATA[')
+      assert.ok(sections.every(section => !section.includes(']]>')), inner)
+      return sections.join('')
+    }
+
+    assert.strictEqual(feedTitle('Feed -=a]]=-><b>x</b> -=end=-'), 'Feed a]]><b>x</b> end')
+    assert.ok(!feedTitle('Feed ]-=]=-><b>x</b>').includes(']]><b>'))
+  })
+
+  it('takes colours out of chats by authors who may not use them', async function () {
+    settingsStore.postsModsOnly = 1
+    try {
+      for (const message of ['-=-=nested=-=-', '~[hi]~(red,blue) and -=(bg:red)more=-']) {
+        const data = await lib.parseChat({ message, fromuid: 2, parsedMessage: await render(message) })
+        assert.ok(!data.parsedMessage.includes('<span'), data.parsedMessage)
+      }
+    } finally {
+      settingsStore.postsModsOnly = 0
+    }
+  })
+
+  it('escapes the theme name in the save error', async function () {
+    const admin = process.mainModule.require('./src/socket.io/admin').settings
+    await assert.rejects(admin.setRainbows({ uid: 1 }, { settings: { themes: [{ name: 'x]], [[global:home', value: 'red' }] } }), (err) => {
+      assert.ok(!/\[\[global|x\]\]/.test(err.message.slice(1, -2)), err.message)
+      return true
+    })
+  })
+})
