@@ -150,7 +150,9 @@
     const colorTags = function () {
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
-      $('[data-tag], .tag').each(function () {
+      // Only tags carry data-tag. Harmony also has a .tag class on the whole
+      // tag page, which must not be coloured.
+      $('[data-tag]').each(function () {
         const $tag = $(this)
         const tag = String($tag.attr('data-tag') || $tag.text())
         const x = index(tag, 0)
@@ -161,7 +163,8 @@
         const sat = 100 - z
         const lum = 95 - y / 6 - lumModifier
 
-        $tag.css('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)')
+        // Harmony sets the colour of tag badges with !important.
+        this.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
       })
     }
 
