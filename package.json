@@ -4,7 +4,7 @@
   "description": "Add colors and gradients to your posts, tags, and more. Smile!",
   "main": "library.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "mocha"
   },
   "repository": {
     "type": "git",
@@ -26,10 +26,26 @@
   "bugs": {
     "url": "https://github.com/yariplus/nodebb-plugin-rainbows/issues"
   },
-  "readme": "",
-  "readmeFilename": "README.md",
   "nbbpm": {
     "compatibility": "^4.0.0"
   },
-  "homepage": "https://github.com/yariplus/nodebb-plugin-rainbows"
+  "homepage": "https://github.com/yariplus/nodebb-plugin-rainbows",
+  "files": [
+    "library.js",
+    "lib/",
+    "public/",
+    "plugin.json",
+    "README.md",
+    "LICENSE",
+    "license-rainbow-icon.md",
+    "license-rainbowvis.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "markdown-it": "^15.1.1",
+    "mocha": "^12.0.3",
+    "validator": "^13.15.35"
+  }
 }
