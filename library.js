@@ -141,6 +141,10 @@ async function saveSettings (data) {
 
   await new Promise((resolve, reject) => settings.persist(err => (err ? reject(err) : resolve())))
 
+  // The sync event below reloads the settings too, but only after a moment.
+  // The caller sends the saved themes back to the ACP page, so load them now.
+  loadSettings()
+
   pubsub.publish(SYNC_EVENT, {})
 }
 
