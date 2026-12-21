@@ -247,6 +247,17 @@ describe('hardening', function () {
     }
   })
 
+  it('returns the new themes from a save, not the old ones', async function () {
+    const admin = process.mainModule.require('./src/socket.io/admin').settings
+    const before = await admin.getRainbows({ uid: 1 })
+    try {
+      const saved = await admin.setRainbows({ uid: 1 }, { settings: { ...before, themes: [{ name: 'fresh', value: 'red,blue' }] } })
+      assert.deepStrictEqual(saved.themes, [{ name: 'fresh', value: 'red,blue' }])
+    } finally {
+      await admin.setRainbows({ uid: 1 }, { settings: before })
+    }
+  })
+
   it('escapes the theme name in the save error', async function () {
     const admin = process.mainModule.require('./src/socket.io/admin').settings
     await assert.rejects(admin.setRainbows({ uid: 1 }, { settings: { themes: [{ name: 'x]], [[global:home', value: 'red' }] } }), (err) => {
