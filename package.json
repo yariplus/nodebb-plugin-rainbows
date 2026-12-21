@@ -38,7 +38,8 @@
     "README.md",
     "LICENSE",
     "license-rainbow-icon.md",
-    "license-rainbowvis.md"
+    "license-rainbowvis.md",
+    "!**/.*"
   ],
   "engines": {
     "node": ">=20"
