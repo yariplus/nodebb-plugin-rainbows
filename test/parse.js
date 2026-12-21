@@ -80,6 +80,12 @@ describe('parse', function () {
     assert.ok(!(await render('-=(bg:red"x)hi=-')).includes('background-color'))
   })
 
+  it('reads short hex codes and rebeccapurple', async function () {
+    const [short, long] = [await render('~[ab]~(#f00,#0AF,rebeccapurple)'), await render('~[ab]~(#ff0000,#00AAFF,#663399)')]
+    assert.ok(long.includes('<span style="color:#ff0000">'))
+    assert.strictEqual(short, long)
+  })
+
   it('mirrors the colours (#33)', async function () {
     const html = await render('-=(mirror,red,blue)abcde=-')
     assert.deepStrictEqual(html.match(/#[\da-f]{6}/g), ['#ff0000', '#800080', '#0000ff', '#800080', '#ff0000'])
@@ -105,6 +111,12 @@ describe('cleaning titles', function () {
 
     const { object } = await lib.cleanFederatedNote({ object: { name: '-=(red,blue)Hi=- there' } })
     assert.strictEqual(object.name, 'Hi there')
+  })
+
+  it('takes the markers out of the chat list', async function () {
+    const data = await lib.cleanTeaser({ teaser: { content: '-=(red)hello=- ~[you]~(blue) there' } })
+    assert.strictEqual(data.teaser.content, 'hello you there')
+    assert.strictEqual((await lib.cleanTeaser({ teaser: null })).teaser, null)
   })
 
   it('keeps a brightness of 0 (#32)', async function () {

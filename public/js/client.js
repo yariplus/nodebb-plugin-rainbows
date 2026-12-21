@@ -150,9 +150,10 @@
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
       // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
-      $('[data-tag]').each(function () {
+      // It's empty on the "All tags" entry of the tag filter.
+      $('[data-tag]:not([data-tag=""])').each(function () {
         const $tag = $(this)
-        const tag = String($tag.attr('data-tag') || $tag.text())
+        const tag = String($tag.attr('data-tag'))
         const x = index(tag, 0)
         const y = index(tag, 1)
         const z = index(tag, 2)
@@ -169,22 +170,49 @@
     $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
   }
 
+  const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
+
+  const colorTopics = function (tids, apply) {
+    tids = tids.filter(Boolean)
+    if (!tids.length) return
+
+    socket.emit('plugins.rainbows.colorTopics', { tids: tids }, function (err, result) {
+      if (err || !result || !Array.isArray(result.topics)) return
+      result.topics.forEach(apply)
+    })
+  }
+
+  const askTopicPage = function () {
+    if (!onTopicPage()) return
+
+    colorTopics([ajaxify.data.tid], function (topic) {
+      const $title = $('[component="topic/title"]')
+      const $navbarTitle = $('[component="navbar/title"] span')
+
+      // After an edit NodeBB fades the titles out, puts the new text in and
+      // fades them back. Wait for that, or it would overwrite ours.
+      $title.add($navbarTitle).promise().done(function () {
+        if (!onTopicPage() || String(topic.tid) !== String(ajaxify.data.tid)) return
+
+        $title.html(topic.title)
+        $navbarTitle.text(topic.plain)
+        // NodeBB uses this for the composer and share links.
+        ajaxify.data.title = topic.plain
+      })
+    })
+  }
+
+  // NodeBB shows an edited title as typed, markers and all, so fetch it again.
+  // This is needed with coloured titles off too.
+  $(window).on('action:posts.edited', function (ev, data) {
+    if (data && data.topic && data.topic.renamed) askTopicPage()
+  })
+
   // Titles arrive plain, with the coloured html in rainbowTitle (see
   // parseController in library.js). Topics without a rainbowTitle field
   // didn't go through it, so fetch those over the socket.
   if (settings.topicsEnabled) {
     const listSelector = tid => '[component="category/topic"][data-tid="' + parseInt(tid, 10) + '"] [component="topic/header"] a'
-    const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
-
-    const colorTopics = function (tids, apply) {
-      tids = tids.filter(Boolean)
-      if (!tids.length) return
-
-      socket.emit('plugins.rainbows.colorTopics', { tids: tids }, function (err, result) {
-        if (err || !result || !Array.isArray(result.topics)) return
-        result.topics.forEach(apply)
-      })
-    }
 
     // Apply any rainbowTitles we have. Returns the tids that had none.
     const applyTitles = function (topics) {
@@ -201,15 +229,6 @@
 
     const applyTopicPage = function () {
       if (onTopicPage() && ajaxify.data.rainbowTitle) $('[component="topic/title"]').html(ajaxify.data.rainbowTitle)
-    }
-
-    const askTopicPage = function () {
-      if (!onTopicPage()) return
-
-      colorTopics([ajaxify.data.tid], function (topic) {
-        if (String(topic.tid) !== String(ajaxify.data.tid)) return
-        $('[component="topic/title"]').html(topic.title)
-      })
     }
 
     // Fires once the page content is in the DOM, before it's shown.
@@ -229,11 +248,6 @@
     $(window).on('action:topic.loaded', function () {
       if (onTopicPage() && ajaxify.data.rainbowTitle === undefined) return askTopicPage()
       applyTopicPage()
-    })
-
-    // Title might have changed, so fetch it again.
-    $(window).on('action:posts.edited', function (ev, data) {
-      if (data && data.topic) setTimeout(askTopicPage, 250)
     })
   }
 }())
