@@ -88,8 +88,9 @@ exports.onLoad = async function ({ app, router }) {
 
       return parse(validator.escape(text))
     },
-    // Returns { topics: [{ tid, title }] } with coloured titles, skipping
-    // topics the user can't read or that have no colours.
+    // Returns { topics: [{ tid, title, plain }] } for the topics with markers
+    // in their titles that the user can read. title is html, coloured if the
+    // author may use colours, and plain is the text without markers.
     colorTopics: async function (socket, data) {
       const tids = Array.isArray(data && data.tids) ? data.tids.slice(0, MAX_TOPICS) : []
 
@@ -211,6 +212,14 @@ async function hasPerms (uid, cid) {
 // Only allow colour names and hex codes, since this goes into a style attribute.
 const isColor = value => /^(?:#[\da-f]{3,8}|[a-z]+)$/i.test(value)
 
+// RainbowVis only reads six digit hex codes and an older list of colour
+// names, so turn #f00 into #ff0000 and add the name it lacks.
+function gradientColour (value) {
+  if (/^#[\da-f]{3}$/i.test(value)) return value.replace(/[\da-f]/gi, '$&$&')
+  if (value.toLowerCase() === 'rebeccapurple') return '#663399'
+  return value
+}
+
 // Most colours one rainbow can have. More would only be squeezed together.
 const MAX_COLOURS = 100
 
@@ -238,7 +247,7 @@ function readOption (options, option) {
     if (option[0] === 'mirror') {
       options.mirror = true
     } else if (options.colors.length < MAX_COLOURS) {
-      options.colors.push(option[0])
+      options.colors.push(gradientColour(option[0]))
     }
   }
 }
@@ -745,6 +754,16 @@ function uncolour (html) {
   return html.replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
 }
 
+// The latest message in the chat list is plain text and isn't parsed, so
+// just take the markers out.
+exports.cleanTeaser = async function (data) {
+  if (data && data.teaser && typeof data.teaser.content === 'string') {
+    data.teaser.content = strip(data.teaser.content, false)
+  }
+
+  return data
+}
+
 exports.parseSignature = async function (data) {
   const userData = data && data.userData
 
@@ -816,19 +835,18 @@ function withEmoji (title, titleEmoji) {
 }
 
 async function colorTopics (tids, uid) {
-  if (!enabled('topicsEnabled') || !tids.length) return []
+  if (!tids.length) return []
 
   tids = await privileges.topics.filterTids('topics:read', tids, uid)
 
   const topicsData = (await topics.getTopicsFields(tids, ['tid', 'cid', 'uid', 'title', 'titleEmoji']))
     .filter(topic => topic && usesColors(topic.title))
 
-  const colored = await Promise.all(topicsData.map(async (topic) => {
-    const title = await coloredTitle(topic)
-    return title ? { tid: topic.tid, title } : null
+  return await Promise.all(topicsData.map(async (topic) => {
+    const plain = remove(topic.title)
+    const title = (await coloredTitle(topic)) || withEmoji(validator.escape(plain), topic.titleEmoji)
+    return { tid: topic.tid, title, plain }
   }))
-
-  return colored.filter(Boolean)
 }
 
 // Inline script that swaps in coloured titles on first load, before paint

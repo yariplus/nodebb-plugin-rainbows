@@ -14,7 +14,7 @@ Install the usual way, either using the ACP "Extend=>Plugins" page or using npm 
 
 ## Usage
 
-Surround text with `-=` and `=-` to make a rainbow. This works in posts, signatures and topic titles.
+Surround text with `-=` and `=-` to make a rainbow. This works in posts, signatures, chats and topic titles.
 
     -=Rainbow Text=-
 
@@ -31,7 +31,7 @@ Options go in parentheses, separated by commas. With `-= =-` they come first, wi
 
 | Option | What it does |
 | --- | --- |
-| A color | Adds that color to the rainbow. Any CSS color name or hex code such as `#ff69b4`. With no colors, the full rainbow is used. |
+| A color | Adds that color to the rainbow. Any CSS color name, or a hex code such as `#ff69b4` or `#f6b`. With no colors, the full rainbow is used. |
 | `range:{number}` | Repeats the colors every `{number}` characters instead of stretching them over the whole text. |
 | `bg:{color}` | Puts the background color `{color}` behind the text. A color name or a hex code. |
 | `mirror` | Repeats the colors in reverse at the end, so `red,blue,mirror` goes red, blue, red. |
@@ -68,7 +68,7 @@ Each colored character adds some HTML to the page, so one post gets at most abou
 
 The plugin's settings are in the ACP under **Plugins > Rainbows**.
 
-- **Posts**: turn rainbows in posts and signatures on or off, and limit them to moderators.
+- **Posts**: turn rainbows in posts, signatures and chats on or off, and limit them to moderators.
 - **Topic titles**: turn colored titles on or off, and limit them to moderators.
 - **Tags**: give each tag its own color, made from its name. The hue and brightness settings adjust those colors.
 - **Themes**: a theme has a name and a list of options, written the same way as in a post, for example `pink,white,pink,range:6`. Use it with `theme:{name}`.
