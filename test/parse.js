@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('assert')
-const { settingsStore } = require('./setup')
+const { settingsStore, save } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
 const lib = require('../library')
 
@@ -92,11 +92,11 @@ describe('parse', function () {
   })
 
   it('takes the markers out when posts are off', async function () {
-    settingsStore.postsEnabled = 0
+    await save({ postsEnabled: 'off' })
     try {
       assert.strictEqual(await render('-=hi=- `a -= b`'), '<p>hi <code>a -= b</code></p>\n')
     } finally {
-      settingsStore.postsEnabled = 1
+      await save({ postsEnabled: 'on' })
     }
   })
 })
@@ -236,33 +236,96 @@ describe('hardening', function () {
   })
 
   it('takes colours out of chats by authors who may not use them', async function () {
-    settingsStore.postsModsOnly = 1
+    await save({ postsModsOnly: 'on' })
     try {
       for (const message of ['-=-=nested=-=-', '~[hi]~(red,blue) and -=(bg:red)more=-']) {
         const data = await lib.parseChat({ message, fromuid: 2, parsedMessage: await render(message) })
         assert.ok(!data.parsedMessage.includes('<span'), data.parsedMessage)
       }
     } finally {
-      settingsStore.postsModsOnly = 0
+      await save({ postsModsOnly: 'off' })
     }
   })
+})
 
-  it('returns the new themes from a save, not the old ones', async function () {
-    const admin = process.mainModule.require('./src/socket.io/admin').settings
-    const before = await admin.getRainbows({ uid: 1 })
-    try {
-      const saved = await admin.setRainbows({ uid: 1 }, { settings: { ...before, themes: [{ name: 'fresh', value: 'red,blue' }] } })
-      assert.deepStrictEqual(saved.themes, [{ name: 'fresh', value: 'red,blue' }])
-    } finally {
-      await admin.setRainbows({ uid: 1 }, { settings: before })
-    }
+describe('settings', function () {
+  const load = () => lib.onLoad({ router: {} })
+  const themeNames = async () => (await lib.configGet({})).rainbows.themes
+
+  let before
+
+  beforeEach(function () { before = { ...settingsStore } })
+
+  afterEach(async function () {
+    Object.keys(settingsStore).forEach((key) => { delete settingsStore[key] })
+    await save(before)
   })
 
-  it('escapes the theme name in the save error', async function () {
-    const admin = process.mainModule.require('./src/socket.io/admin').settings
-    await assert.rejects(admin.setRainbows({ uid: 1 }, { settings: { themes: [{ name: 'x]], [[global:home', value: 'red' }] } }), (err) => {
-      assert.ok(!/\[\[global|x\]\]/.test(err.message.slice(1, -2)), err.message)
-      return true
+  const replaceStore = (values) => {
+    Object.keys(settingsStore).forEach((key) => { delete settingsStore[key] })
+    Object.assign(settingsStore, values)
+  }
+
+  it('uses the defaults on a new forum', async function () {
+    replaceStore({})
+    await load()
+    assert.deepStrictEqual((await lib.configGet({})).rainbows, {
+      postsEnabled: true,
+      postsModsOnly: false,
+      tagsEnabled: true,
+      topicsEnabled: true,
+      topicsModsOnly: false,
+      hueModifier: 0,
+      lumModifier: 40,
+      themes: ['flutter', 'dashie', 'sunbutt']
     })
+  })
+
+  it('only fills in defaults for its own settings', async function () {
+    assert.deepStrictEqual(await lib.getSettings({ plugin: 'other', values: { a: 1 } }), { plugin: 'other', values: { a: 1 } })
+  })
+
+  it('uses new settings after a save', async function () {
+    await load()
+    await save({ themes: '[{"name":"fresh","value":"red,blue"}]', hueModifier: '120', tagsEnabled: 'off' })
+    const { rainbows } = await lib.configGet({})
+    assert.deepStrictEqual([rainbows.themes, rainbows.hueModifier, rainbows.tagsEnabled], [['fresh'], 120, false])
+  })
+
+  it('keeps an empty theme list empty, and survives a broken one', async function () {
+    await load()
+    await save({ themes: '[]' })
+    assert.deepStrictEqual(await themeNames(), [])
+    await save({ themes: 'oops' })
+    assert.deepStrictEqual(await themeNames(), [])
+  })
+
+  it('moves settings from older versions once', async function () {
+    const old = JSON.stringify({ themes: [{ name: 'mine', value: 'red' }], postsEnabled: 1, tagsEnabled: false, topicsEnabled: 0, postsModsOnly: true, topicsModsOnly: 0, hueModifier: 120, lumModifier: 0 })
+    replaceStore({ v: '1.2.0', _: old })
+    await load()
+
+    const expected = {
+      themes: '[{"name":"mine","value":"red"}]',
+      postsEnabled: 'on',
+      tagsEnabled: 'off',
+      topicsEnabled: 'off',
+      postsModsOnly: 'on',
+      topicsModsOnly: 'off',
+      hueModifier: '120',
+      lumModifier: '0'
+    }
+    assert.deepStrictEqual({ ...settingsStore }, expected)
+
+    // If the old JSON is still around later, it must not undo newer settings.
+    await save({ hueModifier: '5', _: old })
+    await load()
+    assert.deepStrictEqual({ ...settingsStore }, { ...expected, hueModifier: '5' })
+  })
+
+  it('falls back to the defaults if the old settings are broken', async function () {
+    replaceStore({ v: '1.2.0', _: '{oops' })
+    await load()
+    assert.deepStrictEqual(await themeNames(), ['flutter', 'dashie', 'sunbutt'])
   })
 })
