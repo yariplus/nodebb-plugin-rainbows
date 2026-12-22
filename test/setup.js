@@ -34,6 +34,8 @@ const forum = {
   posts: {},
   // pid -> what's in the database, with markdown: true if that's markdown
   saved: {},
+  // pid -> html in the post cache
+  cached: {},
   // cid -> groups that moderate it
   modGroups: { 1: [], 2: ['helpers'] },
   // How many times the post cache was cleared
@@ -77,7 +79,9 @@ const stubs = {
   './src/posts': {
     getCidByPid: async pid => forum.posts[pid],
     getPostFields: async pid => ({ uid: bob, tid: 1, ...forum.saved[pid] }),
+    clearCachedPost (pid) { delete forum.cached[pid] },
     parsePost: async (postData) => {
+      if (forum.cached[postData.pid]) return { ...postData, content: forum.cached[postData.pid] }
       postData.content = postData.sourceContent || postData.content
       if (postData.markdown) postData.content = markdown.render(postData.content)
       return (await require('../library').parsePost({ postData, type: 'default' })).postData

@@ -1036,19 +1036,23 @@ exports.cleanNotification = async function (data) {
 async function cleanBody (text, pid) {
   if (pid && usesColors(text)) {
     const saved = await getSaved(pid)
-    if (saved && saved.content === text) text = await parseSaved(pid, saved)
+    if (saved && saved.content === text) {
+      // Up to NodeBB 4.8 an edited post still has its old html in the cache.
+      posts.clearCachedPost(String(pid))
+      text = await parseSaved(pid, saved)
+    }
   }
 
   return remove(readEquals(text))
 }
 
-// [[notifications:key, bob, title]]. A bracket at the end of the title is
-// escaped, so that it doesn't run into the ones of the token.
+// [[notifications:key, bob, title]]. The brackets of the token aren't next to
+// the title, so a title that ends in one can lose its markers.
 function stripToken (text) {
   const inner = text.slice(2, -2)
   if (!text.startsWith('[[') || !text.endsWith(']]') || !usesColors(inner)) return stripText(text)
 
-  return '[[' + stripText(inner).replace(/(?<!\])\]$/, '&rsqb;') + ']]'
+  return '[[' + stripText(inner) + ']]'
 }
 
 // The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.

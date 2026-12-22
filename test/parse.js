@@ -380,9 +380,9 @@ describe('cleaning titles', function () {
     assert.strictEqual(await notify('~&lsqb;&lsqb;Guide] How to post]~(red&#44;blue)'), '[[notifications:x, bob, [Guide] How to post]]')
     assert.strictEqual(await notify('~&lsqb;&lsqb;a] &lsqb;&lsqb;b&rsqb;&rsqb;]~'), '[[notifications:x, bob, [a] &lsqb;&lsqb;b&rsqb;&rsqb;]]')
 
-    // A bracket at the end doesn't run into the ones of the token.
-    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
-    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    // A bracket at the end, next to the ones of the token
+    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated]]]')
+    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated]]]')
     assert.strictEqual(await notify('Rules [updated]'), '[[notifications:x, bob, Rules [updated]]]')
     assert.strictEqual(await notify('-=Use=- [[x]]'), '[[notifications:x, bob, Use [[x]]]]')
   })
@@ -424,6 +424,10 @@ describe('cleaning titles', function () {
     const html = '<p><span class="rainbowified">Hi</span> <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
     assert.strictEqual(await clean({ content, markdown: true }), html)
     assert.strictEqual(await clean({ content, markdown: true }, html), html)
+
+    // An edited post, with the old one in the cache
+    forum.cached = { 1: '<p>old</p>' }
+    assert.strictEqual(await clean({ content, markdown: true }), html)
 
     // Posts from other servers, and from composers that write html
     const code = '<p>Run <code>i -= 1; x=-2</code> <strong>twice</strong></p>'

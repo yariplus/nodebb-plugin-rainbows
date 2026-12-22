@@ -319,6 +319,20 @@
     if (onTopicPage() && String(data.topic.tid) === String(ajaxify.data.tid)) askTopicPage()
   })
 
+  // Themes like Peace and Lavender have the title in the first post, and when
+  // NodeBB loads more posts, it's as typed. Needed with coloured titles off too.
+  $(window).on('action:posts.loaded', function () {
+    if (!onTopicPage()) return
+
+    const $typed = $('[component="topic/title"]').filter(function () {
+      return plainText($(this).text()) !== $(this).text()
+    })
+    if (!$typed.length) return
+
+    $typed.each(function () { $(this).text(plainText($(this).text())) })
+    askTopicPage()
+  })
+
   // The World page shows the titles of new posts as they come in.
   socket.on('event:new_post', function (data) {
     (data && Array.isArray(data.posts) ? data.posts : []).forEach(function (post) {
