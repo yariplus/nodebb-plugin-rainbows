@@ -1015,7 +1015,8 @@ exports.cleanNotification = async function (data) {
   const notification = data && data.data
 
   if (notification) {
-    ;['bodyShort', 'subject', 'topicTitle'].forEach((key) => {
+    if (typeof notification.bodyShort === 'string') notification.bodyShort = stripToken(notification.bodyShort)
+    ;['subject', 'topicTitle'].forEach((key) => {
       if (typeof notification[key] === 'string') notification[key] = stripText(notification[key])
     })
 
@@ -1024,6 +1025,15 @@ exports.cleanNotification = async function (data) {
   }
 
   return data
+}
+
+// [[notifications:key, bob, title]]. A bracket at the end of the title is
+// escaped, so that it doesn't run into the ones of the token.
+function stripToken (text) {
+  const inner = text.slice(2, -2)
+  if (!text.startsWith('[[') || !text.endsWith(']]') || !usesColors(inner)) return stripText(text)
+
+  return '[[' + stripText(inner).replace(/(?<!\])\]$/, '&rsqb;') + ']]'
 }
 
 // The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.

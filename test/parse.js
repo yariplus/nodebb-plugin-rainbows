@@ -374,6 +374,19 @@ describe('cleaning titles', function () {
     assert.strictEqual(data.bodyShort, '[[notifications:user-posted-to, bob, Hi you&#44; there]]')
   })
 
+  it('finds markers next to brackets that NodeBB has escaped', async function () {
+    const notify = async title => (await lib.cleanNotification({ data: { bodyShort: '[[notifications:x, bob, ' + title + ']]' } })).data.bodyShort
+
+    assert.strictEqual(await notify('~&lsqb;&lsqb;Guide] How to post]~(red&#44;blue)'), '[[notifications:x, bob, [Guide] How to post]]')
+    assert.strictEqual(await notify('~&lsqb;&lsqb;a] &lsqb;&lsqb;b&rsqb;&rsqb;]~'), '[[notifications:x, bob, [a] &lsqb;&lsqb;b&rsqb;&rsqb;]]')
+
+    // A bracket at the end doesn't run into the ones of the token.
+    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    assert.strictEqual(await notify('Rules [updated]'), '[[notifications:x, bob, Rules [updated]]]')
+    assert.strictEqual(await notify('-=Use=- [[x]]'), '[[notifications:x, bob, Use [[x]]]]')
+  })
+
   it('strips titles as text, not html', async function () {
     const title = '-=I <3 you & me=- >_<'
     assert.strictEqual((await lib.cleanNotification({ data: { topicTitle: title } })).data.topicTitle, 'I <3 you & me >_<')
@@ -448,6 +461,12 @@ describe('topic titles', function () {
     assert.strictEqual(topic.title, 'A &amp; B &lt;ok&gt;')
     assert.strictEqual(topic.titleRaw, 'A & B <ok>')
     assert.strictEqual(plain(topic.rainbowTitle), colouredTitle)
+
+    const tagged = '~&lsqb;&lsqb;Tag] Rules [new&rsqb;&rsqb;~(red,blue)'
+    const { title: stripped, titleRaw, rainbowTitle } = await clean({ tid: 1, title: tagged, titleRaw: tagged })
+    assert.strictEqual(stripped, '[Tag] Rules [new]')
+    assert.strictEqual(titleRaw, '[Tag] Rules [new]')
+    assert.strictEqual(plain(rainbowTitle), '<span class="rainbowified">&lsqb;Tag] Rules [new&rsqb;</span>')
   })
 
   it('does not give away the titles of deleted topics', async function () {
