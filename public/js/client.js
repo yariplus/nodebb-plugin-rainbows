@@ -16,9 +16,15 @@
 
   // The code that reads rainbows on the server too, from lib/markers.js.
   let markers = null
-  const loadMarkers = new Promise(function (resolve, reject) {
-    require(['rainbows-markers'], resolve, reject)
-  }).then(function (loaded) { markers = loaded })
+  const loadMarkers = () => new Promise(function (resolve, reject) {
+    if (markers) return resolve()
+
+    require(['rainbows-markers'], function (loaded) {
+      markers = loaded
+      resolve()
+    }, reject)
+  })
+  loadMarkers().catch(console.error)
 
   const plainText = text => markers ? markers.stripText(text) : text
 
@@ -49,7 +55,7 @@
     }
 
     require(['translator'], function (translator) {
-      loadMarkers.then(function () {
+      loadMarkers().then(function () {
         return translator.translate('[[rainbows:example-text]]')
       }).then(function (example) {
         return buildDialog(translator, example, textarea, selectionStart, selectionEnd)

@@ -81,6 +81,9 @@ describe('parse', function () {
   it('does not loop on themes that refer back to themselves (#31)', async function () {
     assert.ok((await render('-=(theme:loop)hi=-')).includes('rainbowified'))
     assert.ok((await render('-=(theme:ping)hi=-')).includes('rainbowified'))
+    await withSettings({ themes: '[{"name":"party","value":"Theme:party,red"}]' }, async function () {
+      assert.ok((await render('-=(theme:party)hi=-')).includes('rainbowified'))
+    })()
   })
 
   it('reads theme colours', async function () {
@@ -311,6 +314,11 @@ describe('cleaning titles', function () {
     assert.strictEqual(await clean('-=https://e.com/a=- ~[https://e.com/b]~(red), -=x\n    y=-'), 'https://e.com/a https://e.com/b, x\n    y')
     assert.strictEqual(await clean('(https://e.com)-=(red)wow=- https://e.com-=(red)a=- https://e.com/a_(b)-=c'), '(https://e.com)wow https://e.coma https://e.com/a_(b)-=c')
 
+    for (const link of ['https://e.com', 'Join us at https://e.com']) {
+      assert.strictEqual(await clean('~[' + link + ']~(red) -=' + link + '=-'), link + ' ' + link)
+    }
+    assert.strictEqual(await clean('~~~\r\n-=a=-\r\n~~~\r\n-=b=-'), '~~~\r\n-=a=-\r\n~~~\r\nb')
+
     // Text in lists is indented as well, and code in them even more.
     assert.strictEqual(await clean('1. One\n\n    -=(red)a=-\n\n- x\n\n    - -=(red)b=-\n\n          -=code=-'), '1. One\n\n    a\n\n- x\n\n    - b\n\n          -=code=-')
     assert.strictEqual(await clean('- x\n\nend\n\n    -=code=-'), '- x\n\nend\n\n    -=code=-')
@@ -459,6 +467,7 @@ describe('topic titles', function () {
     )
     assert.strictEqual((await create('-=a=- ~[b.', '-=a=- ~[b. c]~')).title, '-=a=- b.')
     assert.strictEqual((await create('-=(Solved) b.', '-=(Solved) b. c=-')).title, '(Solved) b.')
+    assert.strictEqual((await create("-=(red)Don't panic.", '<p>-=(red)Don&#39;t panic. We are here=-</p>')).title, "Don't panic.")
     assert.strictEqual((await create('Long -=title th...', 'Long -=title that goes on=-')).title, 'Long title th...')
 
     for (const [title, content] of [
@@ -600,6 +609,12 @@ describe('hardening', function () {
     const start = Date.now()
     for (const piece of ['-=<img src="a">=-<br>', '-= =-<br>', '-=(oops)a=-<br>', '~[a]~(oops)<br>', '-=<code>a</code>=-<br>']) await lib.parseRaw(piece.repeat(30000))
     assert.ok(Date.now() - start < 3000, 'took ' + (Date.now() - start) + 'ms')
+  })
+
+  it('takes linear time on markdown', async function () {
+    const start = Date.now()
+    for (const text of ['~'.repeat(200000) + '\u2028x', '`'.repeat(200000) + '\rx', 'https://a/('.repeat(20000), '    -=a\n\n'.repeat(20000)]) markers.stripMarkdown(text)
+    assert.ok(Date.now() - start < 1000, 'took ' + (Date.now() - start) + 'ms')
   })
 
   it('does not let themes expand without limit', async function () {

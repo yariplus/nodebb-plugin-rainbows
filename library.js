@@ -235,7 +235,7 @@ function expandTheme (name) {
       if (option === '') continue
 
       const parts = option.split(':')
-      if (parts.length > 1 && parts[0] === 'theme') walk(parts[1])
+      if (parts.length > 1 && parts[0].toLowerCase() === 'theme') walk(parts[1])
       else options.push(option)
     }
 
@@ -861,7 +861,7 @@ function closeTitle (title, content) {
 
   // The start of the text, to tell a rainbow from code like i -= 1. The title
   // has no formatting.
-  const start = text => text.slice(0, 200).replace(/<[^>]*>|[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
+  const start = text => unescape(text.slice(0, 200)).replace(/<[^>]*>|[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
 
   for (const rainbow of findRainbows(maskMarkdown(content))) {
     const opener = content.slice(rainbow.start, rainbow.contentStart)
