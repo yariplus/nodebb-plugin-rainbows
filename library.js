@@ -1020,11 +1020,22 @@ exports.cleanNotification = async function (data) {
       if (typeof notification[key] === 'string') notification[key] = stripText(notification[key])
     })
 
-    // The post, which NodeBB sometimes puts in before it's been coloured
-    if (typeof notification.bodyLong === 'string') notification.bodyLong = remove(readEquals(notification.bodyLong))
+    if (typeof notification.bodyLong === 'string') notification.bodyLong = await cleanBody(notification.bodyLong, notification.pid)
   }
 
   return data
+}
+
+// The text of a notification. While NodeBB makes a post ready for other
+// servers, it can put it in before it's been coloured, or as it was typed.
+// That's sent as html, so it's turned into html first, or code would lose the
+// markers in it.
+async function cleanBody (text, pid) {
+  if (pid && usesColors(text) && text === (await posts.getPostFields(pid, ['content'])).content) {
+    return plugins.hooks.fire('filter:parse.raw', stripMarkdown(text))
+  }
+
+  return remove(readEquals(text))
 }
 
 // [[notifications:key, bob, title]]. A bracket at the end of the title is

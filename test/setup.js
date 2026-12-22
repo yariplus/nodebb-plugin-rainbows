@@ -1,5 +1,7 @@
 'use strict'
 
+const markdown = require('markdown-it')()
+
 // library.js loads NodeBB modules via require.main.require. Colouring only
 // needs settings, so everything else is stubbed.
 
@@ -65,7 +67,11 @@ const stubs = {
   './src/routes/helpers': { setupAdminPageRoute () {} },
   './src/socket.io/plugins': {},
   './src/posts/cache': { reset () { forum.resets++ } },
-  './src/plugins': { loadedHooks: {} },
+  './src/plugins': {
+    loadedHooks: {},
+    // Only for filter:parse.raw
+    hooks: { fire: async (hook, text) => require('../library').parseRaw(markdown.render(text)) }
+  },
   './src/user': {
     isAdminOrGlobalMod: async () => false,
     isModerator: async (uid, cid) => uid === alice && String(cid) === '1',
