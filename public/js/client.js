@@ -42,6 +42,15 @@
     })
   }
 
+  // The preview doesn't know who's writing, so it has colours for everyone.
+  if (!settings.postsAllowed) {
+    require(['hooks'], function (hooks) {
+      hooks.on('action:composer.preview', function (data) {
+        data.preview.find('.rainbowified').each(function () { $(this).replaceWith(document.createTextNode($(this).text())) })
+      })
+    })
+  }
+
   // Whether the dialog is open or opening, so a double click opens only one
   let dialogOpen = false
 
@@ -206,10 +215,11 @@
 
   // Colour tags based on their first few letters.
   if (settings.tagsEnabled) {
-    const LETTERS = 'abcdefghijklmnopqrstuvwxyz'
+    // 0 to 25 for a to z. Other alphabets, numbers and signs get one of those
+    // as well, and if the tag is too short it counts as an m.
     const index = (tag, i) => {
-      const at = LETTERS.indexOf((tag.charAt(i) || 'm').toLowerCase())
-      return at === -1 ? 12 : at
+      const letter = tag.charAt(i).toLowerCase() || 'm'
+      return letter >= 'a' && letter <= 'z' ? letter.charCodeAt(0) - 97 : letter.charCodeAt(0) % 26
     }
 
     // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
@@ -321,9 +331,10 @@
   // didn't go through it, so fetch those over the socket.
   if (settings.topicsEnabled) {
     // Compare whole ids: topics from other servers have ones like 3f2b0c1e-…
+    // In the Lavender theme, the header is the link.
     const listTitles = tid => $('[component="category/topic"]').filter(function () {
       return $(this).attr('data-tid') === String(tid)
-    }).find('[component="topic/header"] a')
+    }).find('[component="topic/header"] a, a[component="topic/header"]')
 
     // Apply any rainbowTitles we have. Returns the tids that had none.
     const applyTitles = function (topics) {

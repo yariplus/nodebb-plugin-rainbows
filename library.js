@@ -18,7 +18,7 @@ const slugify = NodeBB('./src/slugify')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
-const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown, maskMarkdown } = require('./lib/markers.js')
+const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
 
 // name -> theme options, as saved
 let themes = Object.create(null)
@@ -263,7 +263,8 @@ async function isAnyMod (uid) {
 // Posts are cached with or without their colours. When only moderators may
 // use them, that has to be redone once somebody becomes or stops being one,
 // or a post gets another author or goes to a category with other moderators.
-const MOD_GROUP = /^(?:administrators|Global Moderators|cid:.+:privileges:(?:groups:)?moderate)$/
+// NodeBB 4.17 renamed the global moderators.
+const MOD_GROUP = /^(?:administrators|Global Moderators|global-moderators|cid:.+:privileges:(?:groups:)?moderate)$/
 
 exports.onGroupChange = async function (data) {
   if (!enabled('postsEnabled') || !enabled('postsModsOnly')) return
@@ -782,6 +783,31 @@ exports.parsePost = async function (data) {
   return data
 }
 
+// Up to NodeBB 4.16, a new post gets ready for other servers while it's still
+// on its way to the people reading the topic, and it's the same object, so they
+// got it without colours, or even with the markers. keepNewPost runs before
+// it's copied for each reader, and puts the html they should get next to it.
+// It can't change the content itself, or other servers would get that. Posts
+// without rainbows need this too, since looking them up here takes time in
+// which NodeBB changes them.
+const NEW_POST = Symbol('rainbows')
+
+exports.keepNewPost = async function (data) {
+  const pid = data && data.post && data.post.pid
+  if (!pid || topics.getNewPostDataForUser) return data
+
+  const saved = await posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
+  if (saved) data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
+
+  return data
+}
+
+exports.restoreNewPost = async function (data) {
+  if (data && data.post && data.post[NEW_POST] !== undefined) data.post.content = data.post[NEW_POST]
+
+  return data
+}
+
 // The post's category. NodeBB doesn't always send the tid along (4.17 leaves
 // it out for the post a reply is to), but the result is cached for the whole
 // forum, so look it up.
@@ -838,41 +864,61 @@ async function canSeeDeleted (topic, uid) {
   return topic.isOwner || (await privileges.categories.get(topic.cid, uid)).view_deleted
 }
 
-// A topic without a title gets the first sentence of the post as its title. If
-// that ends in the middle of a rainbow, take out the marker it starts with.
-exports.cleanGeneratedTitle = async function (data) {
+// A topic without a title gets the first sentence of the post as its title. That
+// can have half a rainbow in it, or only the options of one. Then use what the
+// title would be without the markers.
+exports.cleanNewTopic = async function (data) {
   const { topic, data: { content, sourceContent } = {} } = data
+  const post = String(content || sourceContent || '')
 
-  if (topic && topic.generatedTitle && typeof topic.title === 'string') {
-    const title = closeTitle(topic.title, String(sourceContent || content || ''))
+  if (topic && topic.generatedTitle && usesColors(post)) {
+    const title = plainTitle(topic.title, post)
+    const max = meta.config.maximumTitleLength
 
-    if (title !== topic.title && title.trim()) {
-      topic.title = title
-      topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
+    if (title && title !== stripText(topic.title)) {
+      topic.title = title.length > max ? title.slice(0, max - 3) + '...' : title
+      setSlug(topic, topic.title)
     }
   }
+
+  return exports.cleanSlug(data)
+}
+
+// The title NodeBB would make from the post without any markers, or null if it
+// didn't make the title from the post. It can be a content warning too.
+function plainTitle (title, post) {
+  const strip = /<\/[a-z]/i.test(post) ? remove : stripMarkdown
+
+  if (title === firstSentence(post)) return firstSentence(strip(post)).trim()
+  if (title === firstSentence(tidy(post))) return firstSentence(tidy(strip(post))).trim()
+
+  return null
+}
+
+// These do the same as NodeBB: see src/topics/create.js, and for posts from
+// other servers src/activitypub/notes.js.
+function firstSentence (text) {
+  try {
+    return NodeBB('sbd').sentences(text, { sanitize: true, newline_boundaries: true })[0] || ''
+  } catch (err) {
+    // It can't handle some texts without words.
+    return ''
+  }
+}
+
+const tidy = html => NodeBB('pretty')(html).split('\n').filter(line => !line.startsWith('<p class="quote-inline"')).join('\n')
+
+// The topic's address has its title in it, so leave the options out of that.
+exports.cleanSlug = async function (data) {
+  const topic = data && data.topic
+
+  if (topic && typeof topic.title === 'string' && usesColors(topic.title)) setSlug(topic, stripText(topic.title))
 
   return data
 }
 
-function closeTitle (title, content) {
-  const last = findRainbows(title).pop()
-  const end = last ? last.end : 0
-
-  // The start of the text, to tell a rainbow from code like i -= 1. The title
-  // has no formatting. Take the tags out first, so <3 isn't seen as one.
-  const start = text => unescape(text.slice(0, 200).replace(/<\/?[a-z][^>]*>/gi, '')).replace(/[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
-
-  for (const rainbow of findRainbows(maskMarkdown(content))) {
-    const opener = content.slice(rainbow.start, rainbow.contentStart)
-    const at = title.indexOf(opener, end)
-    if (at === -1) continue
-
-    const rest = start(title.slice(at + opener.length))
-    if (rest && start(content.slice(rainbow.contentStart)).startsWith(rest)) return title.slice(0, at) + title.slice(at + opener.length)
-  }
-
-  return title
+function setSlug (topic, title) {
+  topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
 }
 
 // The dropdown with search results. The search page gets cleaned here too.
@@ -940,13 +986,16 @@ const coldLoadScript = '<script>(function(){' +
   'if(d.rainbowTitle)all(document,\'[component="topic/title"]\').forEach(function(e){e.innerHTML=d.rainbowTitle});' +
   'var r=all(document,\'[component="category/topic"]\');' +
   '(d.topics||[]).forEach(function(t){if(t&&t.rainbowTitle)r.forEach(function(e){' +
-  'if(e.getAttribute("data-tid")===String(t.tid))all(e,\'[component="topic/header"] a\').forEach(function(a){a.innerHTML=t.rainbowTitle})' +
+  'if(e.getAttribute("data-tid")===String(t.tid))all(e,\'[component="topic/header"] a,a[component="topic/header"]\').forEach(function(a){a.innerHTML=t.rainbowTitle})' +
   '})})})()</script>'
 
 exports.configGet = async function (data) {
   data.rainbows = {
     postsEnabled: enabled('postsEnabled'),
     postsModsOnly: enabled('postsModsOnly'),
+    // Moderators only: leave it to the post itself which categories they
+    // moderate.
+    postsAllowed: !enabled('postsModsOnly') || await isAnyMod(data.uid),
     tagsEnabled: enabled('tagsEnabled'),
     topicsEnabled: enabled('topicsEnabled'),
     topicsModsOnly: enabled('topicsModsOnly'),
@@ -966,7 +1015,8 @@ exports.cleanNotification = async function (data) {
   const notification = data && data.data
 
   if (notification) {
-    ;['bodyShort', 'subject', 'topicTitle'].forEach((key) => {
+    if (typeof notification.bodyShort === 'string') notification.bodyShort = stripToken(notification.bodyShort)
+    ;['subject', 'topicTitle'].forEach((key) => {
       if (typeof notification[key] === 'string') notification[key] = stripText(notification[key])
     })
 
@@ -977,7 +1027,16 @@ exports.cleanNotification = async function (data) {
   return data
 }
 
-// The templates write = as &#x3D;
+// [[notifications:key, bob, title]]. A bracket at the end of the title is
+// escaped, so that it doesn't run into the ones of the token.
+function stripToken (text) {
+  const inner = text.slice(2, -2)
+  if (!text.startsWith('[[') || !text.endsWith(']]') || !usesColors(inner)) return stripText(text)
+
+  return '[[' + stripText(inner).replace(/(?<!\])\]$/, '&rsqb;') + ']]'
+}
+
+// The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.
 const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-')
 
 exports.cleanEmail = async function (data) {
@@ -1010,21 +1069,32 @@ exports.cleanFederatedNote = async function (data) {
 function maskCodeOf (html, text) {
   if (typeof html !== 'string' || !usesColors(text)) return text
 
+  // The text can have a line break in place of a space, so look for the code
+  // with all whitespace as one space. at is where each character of that is.
+  const at = []
+  const flat = text.replace(/\s+|\S/g, (part, index) => {
+    at.push(index)
+    return part.trim() || ' '
+  })
   const lines = new Set()
 
   htmlRanges(html).forEach(([start, end]) => {
     if (!codeTag(html, start)) return
 
     unescape(html.slice(start, end).replace(/<[^>]*>/g, '')).split('\n').forEach((line) => {
-      if (/-=|=-|~\[|\]~/.test(line)) lines.add(line.trim())
+      if (/-=|=-|~\[|\]~/.test(line)) lines.add(line.trim().replace(/\s+/g, ' '))
     })
   })
 
-  // The text can have a line break in place of a space.
-  return [...lines].reduce((masked, line) => {
-    const pattern = line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-    return masked.replace(new RegExp(pattern, 'g'), code => '\u0001'.repeat(code.length))
-  }, text)
+  const code = new Uint8Array(text.length)
+
+  lines.forEach((line) => {
+    for (let i = flat.indexOf(line); i !== -1; i = flat.indexOf(line, i + line.length)) {
+      code.fill(1, at[i], at[i + line.length - 1] + 1)
+    }
+  })
+
+  return text.replace(/[^]/g, (character, i) => code[i] ? '\u0001' : character)
 }
 
 const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#x27;': "'", '&amp;': '&' }
@@ -1036,6 +1106,8 @@ function cleanResponses (req, res, next) {
   } else if (req.method === 'GET' && /\/api\/v3\//.test(req.path)) {
     // For the draft list, moving posts, merging topics and the edit history
     cleanJSON(res, (body) => { stripTitles(body.response, 0) })
+  } else if (/\/api\/(?:recent\/posts|topic\/teaser)(?:\/|$)/.test(req.path)) {
+    cleanJSON(res, (body) => { stripTitles(body, 0) })
   } else if (/\/topic\/[^/]+(?:\/[^/]*){0,2}$/.test(req.path)) {
     // The topic as other servers get it
     cleanJSON(res, (body) => { if (typeof body.name === 'string') body.name = stripText(body.name) })
@@ -1175,7 +1247,7 @@ exports.parseController = async function (data) {
     const metaTags = data.res && data.res.locals && data.res.locals.metaTags
     if (Array.isArray(metaTags)) {
       metaTags.forEach((tag) => {
-        if (tag && typeof tag.content === 'string') tag.content = stripText(tag.content)
+        if (tag && typeof tag.content === 'string') tag.content = stripText(readEquals(tag.content))
       })
     }
 
@@ -1185,10 +1257,12 @@ exports.parseController = async function (data) {
     if (forker && forker.forkedFromTitle) forker.forkedFromTitle = stripText(forker.forkedFromTitle)
   }
 
-  // The full page composer, when replying or editing a reply. For a new topic
-  // or a first post, this is the title being edited.
-  if (templateData.template && templateData.template.compose && !templateData.isTopicOrMain && templateData.topicTitle) {
-    templateData.topicTitle = stripText(templateData.topicTitle)
+  // The full page composer. For a new topic or a first post, topicTitle is the
+  // title being edited.
+  if (templateData.template && templateData.template.compose) {
+    if (!templateData.isTopicOrMain && templateData.topicTitle) templateData.topicTitle = stripText(templateData.topicTitle)
+    // The heading, on NodeBB 4.9 to 4.13
+    if (typeof templateData.titleLabel === 'string') templateData.titleLabel = stripText(templateData.titleLabel)
   }
 
   // Titles also show up in teasers, profiles, search results, etc. We don't

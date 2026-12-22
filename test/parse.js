@@ -3,6 +3,8 @@
 const assert = require('assert')
 const { alice, bob, forum, plugins, settingsStore, save } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
+const sbd = require('sbd')
+const pretty = require('pretty')
 const lib = require('../library')
 const markers = require('../lib/markers')
 const RainbowVis = require('../lib/rainbowvis')
@@ -33,6 +35,17 @@ describe('parse', function () {
     const html = await render('-=hello=-')
     assert.strictEqual((html.match(/<span style="color:#/g) || []).length, 5)
     assert.strictEqual(plain(html), '<p><span class="rainbowified">hello</span></p>\n')
+  })
+
+  it('leaves dividers alone', async function () {
+    for (const text of ['-=-=-=-=-', '=-=-=-=', '-=-=- Rules -=-=-', '-=-=a=-=-', 'x ---===--- x', '-===-', '-==- Rules -==-', '-=--=--=-']) {
+      assert.strictEqual(await render(text), '<p>' + text + '</p>\n')
+    }
+    assert.strictEqual(plain(await render('~[-=-=- Rules -=-=-]~(red)')), '<p><span class="rainbowified">-=-=- Rules -=-=-</span></p>\n')
+    assert.strictEqual(plain(await render('-=(red)a -=-=- b=-')), '<p><span class="rainbowified">a -=-=- b</span></p>\n')
+    assert.strictEqual(plain(await render('-=-----=-')), '<p><span class="rainbowified">-----</span></p>\n')
+    assert.strictEqual(plain(await render('---== a ==---')), '<p>--<span class="rainbowified">= a =</span>--</p>\n')
+    assert.strictEqual(plain(await render('-=a=--=b=- -==[c]==-')), '<p><span class="rainbowified">a</span><span class="rainbowified">b</span> <span class="rainbowified">=[c]=</span></p>\n')
   })
 
   it('colours both forms', async function () {
@@ -196,6 +209,22 @@ describe('posts', function () {
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
   })
 
+  it('sends new posts to readers with their colours', async function () {
+    forum.saved = { 11: { content: '-=hi=-' }, 12: { content: '<b>hi</b>' }, 13: { content: 'hi', sourceContent: '-=hey=-' } }
+
+    // NodeBB gives each reader a copy of the post.
+    const send = async (pid, content) => {
+      const { post } = await lib.keepNewPost({ uidsTo: [alice], post: { pid, content } })
+      assert.strictEqual(post.content, content)
+      return (await lib.restoreNewPost({ uid: alice, post: { ...post } })).post.content
+    }
+
+    for (const content of ['hi', '-=hi=-']) assert.strictEqual(plain(await send(11, content)), '<span class="rainbowified">hi</span>')
+    assert.strictEqual(plain(await send(13, 'hey')), '<span class="rainbowified">hey</span>')
+    assert.strictEqual(await send(12, 'hi'), '<b>hi</b>')
+    assert.ok(await lib.keepNewPost({}))
+  })
+
   it('only colours posts by moderators of their category, with or without a tid', withSettings({ postsModsOnly: 'on' }, async function () {
     const coloured = async postData => (await post({ content: '-=hi=-', ...postData })).includes('rainbowified')
 
@@ -214,7 +243,7 @@ describe('posts', function () {
       return forum.resets > before
     }
 
-    for (const groupNames of [['administrators'], ['Global Moderators'], ['cid:1:privileges:moderate'], ['cid:1:privileges:groups:moderate'], ['others', 'helpers']]) {
+    for (const groupNames of [['administrators'], ['Global Moderators'], ['global-moderators'], ['cid:1:privileges:moderate'], ['cid:1:privileges:groups:moderate'], ['others', 'helpers']]) {
       assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), true, groupNames.join())
     }
     assert.strictEqual(await clears(() => lib.onGroupChange({ groupName: 'helpers', uid: bob })), true)
@@ -241,6 +270,9 @@ describe('posts', function () {
       assert.strictEqual(await shown({ uid: alice }), true)
       // NodeBB 4.0 doesn't say who it's for.
       assert.strictEqual(await shown({}), true)
+
+      assert.strictEqual((await lib.configGet({ uid: bob })).rainbows.postsAllowed, false)
+      assert.strictEqual((await lib.configGet({ uid: alice })).rainbows.postsAllowed, true)
     })()
     await withSettings({ postsEnabled: 'off' }, async function () {
       assert.strictEqual(await shown({ uid: alice }), false)
@@ -342,6 +374,19 @@ describe('cleaning titles', function () {
     assert.strictEqual(data.bodyShort, '[[notifications:user-posted-to, bob, Hi you&#44; there]]')
   })
 
+  it('finds markers next to brackets that NodeBB has escaped', async function () {
+    const notify = async title => (await lib.cleanNotification({ data: { bodyShort: '[[notifications:x, bob, ' + title + ']]' } })).data.bodyShort
+
+    assert.strictEqual(await notify('~&lsqb;&lsqb;Guide] How to post]~(red&#44;blue)'), '[[notifications:x, bob, [Guide] How to post]]')
+    assert.strictEqual(await notify('~&lsqb;&lsqb;a] &lsqb;&lsqb;b&rsqb;&rsqb;]~'), '[[notifications:x, bob, [a] &lsqb;&lsqb;b&rsqb;&rsqb;]]')
+
+    // A bracket at the end doesn't run into the ones of the token.
+    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    assert.strictEqual(await notify('Rules [updated]'), '[[notifications:x, bob, Rules [updated]]]')
+    assert.strictEqual(await notify('-=Use=- [[x]]'), '[[notifications:x, bob, Use [[x]]]]')
+  })
+
   it('strips titles as text, not html', async function () {
     const title = '-=I <3 you & me=- >_<'
     assert.strictEqual((await lib.cleanNotification({ data: { topicTitle: title } })).data.topicTitle, 'I <3 you & me >_<')
@@ -359,6 +404,9 @@ describe('cleaning titles', function () {
 
     const wrapped = await lib.cleanEmail({ html: '<p><code>a -= 1; b =- 2</code></p>', plaintext: 'a -=\n1; b =- 2' })
     assert.strictEqual(wrapped.plaintext, 'a -=\n1; b =- 2')
+
+    const long = 'x -= ' + '1 '.repeat(10000) + '=- y'
+    assert.strictEqual((await lib.cleanEmail({ html: '<code>' + long + '</code> -=Hi=-', plaintext: long + ' -=Hi=-' })).plaintext, long + ' Hi')
   })
 
   it('takes the markers out of posts in notifications', async function () {
@@ -413,6 +461,12 @@ describe('topic titles', function () {
     assert.strictEqual(topic.title, 'A &amp; B &lt;ok&gt;')
     assert.strictEqual(topic.titleRaw, 'A & B <ok>')
     assert.strictEqual(plain(topic.rainbowTitle), colouredTitle)
+
+    const tagged = '~&lsqb;&lsqb;Tag] Rules [new&rsqb;&rsqb;~(red,blue)'
+    const { title: stripped, titleRaw, rainbowTitle } = await clean({ tid: 1, title: tagged, titleRaw: tagged })
+    assert.strictEqual(stripped, '[Tag] Rules [new]')
+    assert.strictEqual(titleRaw, '[Tag] Rules [new]')
+    assert.strictEqual(plain(rainbowTitle), '<span class="rainbowified">&lsqb;Tag] Rules [new&rsqb;</span>')
   })
 
   it('does not give away the titles of deleted topics', async function () {
@@ -453,6 +507,11 @@ describe('topic titles', function () {
     delete topic.rainbowTitle
     assert.ok(!JSON.stringify(topic).includes('-='), JSON.stringify(topic))
 
+    // NodeBB 4.13 escapes = in these.
+    const metaTags = [{ content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }]
+    await lib.parseController({ templateData: { tid: 1, title }, res: { locals: { metaTags } } })
+    assert.deepStrictEqual(metaTags, [{ content: 'A = b' }, { content: 1 }])
+
     // One that already went through cleanTopics keeps its colours.
     const list = await page({ topics: [await clean({ tid: 1, title })] })
     assert.strictEqual(plain(list.topics[0].rainbowTitle), colouredTitle)
@@ -466,37 +525,71 @@ describe('topic titles', function () {
     assert.strictEqual(await compose({}), 'A & B <ok>')
     assert.strictEqual(await compose({ isTopicOrMain: true }), title)
 
+    const { templateData } = await lib.parseController({ templateData: { template: { compose: true }, titleLabel: '[[topic:composer.replying-to, "-=(red&#44;blue)Hi=- all"]]' } })
+    assert.strictEqual(templateData.titleLabel, '[[topic:composer.replying-to, "Hi all"]]')
+
     assert.strictEqual((await lib.cleanComposer({ title, isMain: false })).title, 'A & B <ok>')
     assert.strictEqual((await lib.cleanComposer({ title, isMain: true })).title, title)
   })
 
-  it('cleans titles that end in the middle of a rainbow', async function () {
-    const create = async (title, content) => (await lib.cleanGeneratedTitle({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
+  it('cleans titles that NodeBB makes from a post', async function () {
+    // What NodeBB does, here and in posts from other servers
+    const sentence = text => sbd.sentences(text, { sanitize: true, newline_boundaries: true })[0]
+    const clean = async (title, content) => (await lib.cleanNewTopic({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
 
     assert.deepStrictEqual(
-      await create('-=(red,blue)Good morning.', '-=(red,blue)Good **morning**. I made this=-'),
+      await clean('-=(red,blue)Good morning.', '-=(red,blue)Good morning. I made this=-'),
       { tid: 5, title: 'Good morning.', slug: '5/good-morning', generatedTitle: 1 }
     )
-    assert.strictEqual((await create('-=a=- ~[b.', '-=a=- ~[b. c]~')).title, '-=a=- b.')
-    assert.strictEqual((await create('-=(Solved) b.', '-=(Solved) b. c=-')).title, '(Solved) b.')
-    assert.strictEqual((await create("-=(red)Don't panic.", '<p>-=(red)Don&#39;t panic. We are here=-</p>')).title, "Don't panic.")
-    for (const content of ['-=(red)I <3 you all. Thanks=-\n\n> quote', '<p>-=(red)I &lt;3 you <b>all</b>. Thanks=-</p>']) {
-      assert.strictEqual((await create('-=(red)I &lt;3 you all.', content)).title, 'I &lt;3 you all.')
-    }
-    assert.strictEqual((await create('Long -=title th...', 'Long -=title that goes on=-')).title, 'Long title th...')
 
-    for (const [title, content] of [
-      ['-=a=- b', '-=a=- b'],
-      ['plain', '-=a=-'],
-      ['Use `i -= 1` to count down.', 'Use `i -= 1` to count down. Then -=(red)good luck=-!'],
-      ['Read x~[0] first.', 'Read x~[0] first. -=(red)Good luck=-!'],
-      ['i -= 1 is code', 'i -= 1 is code. Really.']
+    for (const [content, title] of [
+      // Whole rainbows keep their colours.
+      ['-=(red)Hello=- you. More', '-=(red)Hello=- you.'],
+      ['-=a=- ~[good. More]~', 'a good.'],
+      ['-=(Solved) It works. More=-', '(Solved) It works.'],
+      ['~[Good day. All]~(red)', 'Good day.'],
+      ['-=(red)I <3 you all. Thanks=-\n\n> quote', 'I &lt;3 you all.'],
+      // With the marker on a line of its own
+      ['-=(red)\n\nWelcome to my shop\nWe sell things=-', 'Welcome to my shop'],
+      ['~[\n' + 'a'.repeat(60) + ']~', 'a'.repeat(47) + '...'],
+      ['News: -=\nWe moved=-', 'News:'],
+      // NodeBB splits the text at four or more signs in a row, like **-=.
+      ['**-=(red)Big sale=- this weekend**', '**Big sale this weekend**'],
+      ['**-=(red)Big sale=-, -=(blue)now=-!**', '**Big sale, now!**'],
+      ['-=a=--=b=- c', 'ab c'],
+      ['---===---\n-=Hi=-', '-=Hi=-'],
+      // Nothing to clean
+      ['plain. -=a=-', 'plain.'],
+      ['(red) Hi -=(red)all=-', '(red) Hi -=(red)all=-'],
+      ['Use `i -= 1` to count down. Then -=(red)good luck=-!', 'Use `i -= 1` to count down.'],
+      ['Read x~[0] first. -=(red)Good luck=-!', 'Read x~[0] first.']
     ]) {
-      assert.deepStrictEqual(await create(title, content), { tid: 5, title, slug: '5/old', generatedTitle: 1 })
+      assert.strictEqual((await clean(sentence(content), content)).title, title, content)
     }
 
-    const typed = { topic: { title: '-=typed' }, data: { content: '-=a=-' } }
-    assert.strictEqual((await lib.cleanGeneratedTitle(typed)).topic.title, '-=typed')
+    for (const [content, title] of [
+      ['<p>-=(red)Don&#39;t panic. We are here=-</p>', "Don't panic."],
+      ['<p>~[</p><p>I &lt;3 <b>you</b></p><p>all]~</p>', 'I &lt;3 you'],
+      ['<p>Use <code>i -= 1</code> to count down. -=Hi=-</p>', 'Use i -= 1 to count down.']
+    ]) {
+      assert.strictEqual((await clean(sentence(pretty(content)), content)).title, title, content)
+    }
+
+    // A content warning
+    assert.strictEqual((await clean('Spiders', '<p>-=(red)Look. A spider=-</p>')).title, 'Spiders')
+    // A title somebody typed
+    const typed = { topic: { title: '-=typed' }, data: { content: '-=typed' } }
+    assert.strictEqual((await lib.cleanNewTopic(typed)).topic.title, '-=typed')
+  })
+
+  it('leaves the options out of addresses', async function () {
+    const slug = async title => (await lib.cleanSlug({ topic: { tid: 5, title, slug: '5/old' } })).topic.slug
+
+    assert.strictEqual(await slug('-=(red,blue)Good news=- everyone'), '5/good-news-everyone')
+    assert.strictEqual((await lib.cleanNewTopic({ topic: { tid: 5, title: '~[Hi]~(red)' }, data: {} })).topic.slug, '5/hi')
+    assert.strictEqual(await slug('-=(red)?!=-'), '5/topic')
+    assert.strictEqual(await slug('plain'), '5/old')
+    assert.strictEqual(await slug(undefined), '5/old')
   })
 
   it('takes the markers out of titles in responses', async function () {
@@ -517,6 +610,8 @@ describe('topic titles', function () {
     assert.strictEqual(send('/forum/api/v3/posts/1/diffs/2', { response: { pid: 1, topic: { title } } }).response.topic.title, 'A & B <ok>')
     assert.strictEqual(send('/api/v3/topics', { response: { tid: 1, title } }, 'POST').response.title, title)
     for (const path of ['/topic/1', '/topic/1/', '/topic/1/a-b', '/forum/topic/1/a-b/2']) assert.strictEqual(send(path, { name: title }).name, 'A & B <ok>')
+    assert.strictEqual(send('/api/recent/posts/day', [{ topic: { title } }])[0].topic.title, 'A & B <ok>')
+    assert.strictEqual(send('/forum/api/topic/teaser/1', { topic: { title } }).topic.title, 'A & B <ok>')
     assert.strictEqual(send('/user/bob', { name: title }).name, title)
     assert.strictEqual(send('/api/v3/ping', null), null)
   })
@@ -579,6 +674,17 @@ describe('hardening', function () {
     assert.ok(Date.now() - start < 2000, 'took ' + (Date.now() - start) + 'ms')
   })
 
+  it('takes linear time on many rainbows', async function () {
+    this.timeout(60000)
+    const start = Date.now()
+    for (const piece of ['-=a=- ', '-=a=-', '~[]~', ']~~[']) {
+      const text = piece.repeat(Math.ceil(600000 / piece.length)) + '~[b]~'
+      await lib.parseRaw(text)
+      await strip(text)
+    }
+    assert.ok(Date.now() - start < 3000, 'took ' + (Date.now() - start) + 'ms')
+  })
+
   it('finds the same rainbows as the old pattern', async function () {
     const pieces = ['-=', '-=', '-=(', '=-', '=-', '~[', '~[', ']~', ']~(', '(', ')', ')', 'red', 'red', ',', ':', '#', ' ', 'x', 'y', '\n', '\0', '-', '=', '~']
     let seed = 1
@@ -588,9 +694,12 @@ describe('hardening', function () {
     }
     let options = 0
 
-    for (let i = 0; i < 20000; i++) {
+    for (let i = 0; i < 30000; i++) {
       let text = ''
       for (let n = 1 + random(25); n > 0; n--) text += pieces[random(pieces.length)]
+
+      // Dividers are left alone now.
+      if (/-=-=|=-=-|-=[-=]*=-/.test(text)) continue
 
       const expected = text.replace(oldPattern, oldContent)
       if (/-=\([^)]*red[^)]*\)[^\0]*=-/.test(text)) options++
@@ -703,6 +812,7 @@ describe('settings', function () {
     assert.deepStrictEqual((await lib.configGet({})).rainbows, {
       postsEnabled: true,
       postsModsOnly: false,
+      postsAllowed: true,
       tagsEnabled: true,
       topicsEnabled: true,
       topicsModsOnly: false,

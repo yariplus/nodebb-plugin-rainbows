@@ -30,6 +30,8 @@ const forum = {
   topics: {},
   // pid -> cid
   posts: {},
+  // pid -> what's in the database
+  saved: {},
   // cid -> groups that moderate it
   modGroups: { 1: [], 2: ['helpers'] },
   // How many times the post cache was cleared
@@ -53,6 +55,7 @@ const stubs = {
     deleteObjectFields: async (key, fields) => fields.forEach((field) => { delete settingsStore[field] })
   },
   './src/meta': {
+    config: { maximumTitleLength: 50 },
     settings: {
       get: async plugin => (await require('../library').getSettings({ plugin, values: { ...settingsStore } })).values,
       set: async (plugin, values) => save(values)
@@ -69,7 +72,14 @@ const stubs = {
     isModeratorOfAnyCategory: async uid => uid === alice
   },
   './src/groups': { isPrivilegeGroup: name => name.startsWith('cid:') },
-  './src/posts': { getCidByPid: async pid => forum.posts[pid] },
+  './src/posts': {
+    getCidByPid: async pid => forum.posts[pid],
+    getPostFields: async pid => ({ uid: bob, tid: 1, ...forum.saved[pid] }),
+    parsePost: async (postData) => {
+      postData.content = postData.sourceContent || postData.content
+      return (await require('../library').parsePost({ postData, type: 'default' })).postData
+    }
+  },
   './src/topics': {
     getTopicField: async (tid, field) => forum.topics[tid][field],
     getTopicsFields: async tids => tids.map(tid => forum.topics[tid] && { ...forum.topics[tid] })
@@ -79,7 +89,9 @@ const stubs = {
     topics: { filterTids: async (privilege, tids) => tids }
   },
   './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
-  validator: require('validator')
+  validator: require('validator'),
+  sbd: require('sbd'),
+  pretty: require('pretty')
 }
 
 // Mocha can load tests as ES modules, which leaves no require.main to hang
