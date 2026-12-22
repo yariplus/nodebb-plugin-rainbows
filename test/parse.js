@@ -414,13 +414,26 @@ describe('cleaning titles', function () {
     assert.strictEqual(data.bodyLong, '<p>hello <code>-=a=-</code> you x</p>')
   })
 
-  it('makes html of posts that NodeBB puts in notifications as they were typed', async function () {
-    const content = '-=(red,blue)Hi=- **you** `-=a=-`\n\n```\n<b> i -= 1;\nx=-2;\n```'
-    const html = '<p>Hi <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
-    forum.saved = { 1: { content } }
+  it('keeps code whole when NodeBB puts a post in a notification as it is saved', async function () {
+    const clean = async (saved, bodyLong = saved.content) => {
+      forum.saved = { 1: saved }
+      return plain((await lib.cleanNotification({ data: { pid: 1, bodyLong } })).data.bodyLong)
+    }
 
-    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: content } })).data.bodyLong, html)
-    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: html } })).data.bodyLong, html)
+    const content = '-=(red,blue)Hi=- **you** `-=a=-`\n\n```\n<b> i -= 1;\nx=-2;\n```'
+    const html = '<p><span class="rainbowified">Hi</span> <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
+    assert.strictEqual(await clean({ content, markdown: true }), html)
+    assert.strictEqual(await clean({ content, markdown: true }, html), html)
+
+    // Posts from other servers, and from composers that write html
+    const code = '<p>Run <code>i -= 1; x=-2</code> <strong>twice</strong></p>'
+    assert.strictEqual(await clean({ content: code }), code)
+    assert.strictEqual(await clean({ content: code, sourceContent: 'Run `i -= 1; x=-2` **twice**', markdown: true }), code + '\n')
+
+    // Posts by members who can't use colours
+    await withSettings({ postsModsOnly: 'on' }, async () => {
+      assert.strictEqual(await clean({ content, markdown: true }), html.replace(/<\/?span[^>]*>/g, ''))
+    })()
   })
 
   it('never leaves a title empty', async function () {

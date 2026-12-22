@@ -796,8 +796,8 @@ exports.keepNewPost = async function (data) {
   const pid = data && data.post && data.post.pid
   if (!pid || topics.getNewPostDataForUser) return data
 
-  const saved = await posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
-  if (saved) data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
+  const saved = await getSaved(pid)
+  if (saved) data.post[NEW_POST] = await parseSaved(pid, saved)
 
   return data
 }
@@ -807,6 +807,10 @@ exports.restoreNewPost = async function (data) {
 
   return data
 }
+
+// A post as it's saved, and the html for that.
+const getSaved = pid => posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
+const parseSaved = async (pid, saved) => (await posts.parsePost({ ...saved, pid })).content
 
 // The post's category. NodeBB doesn't always send the tid along (4.17 leaves
 // it out for the post a reply is to), but the result is cached for the whole
@@ -1027,12 +1031,12 @@ exports.cleanNotification = async function (data) {
 }
 
 // The text of a notification. While NodeBB makes a post ready for other
-// servers, it can put it in before it's been coloured, or as it was typed.
-// That's sent as html, so it's turned into html first, or code would lose the
-// markers in it.
+// servers, it can put it in before it's been coloured, or as it's saved. Then
+// it takes the html of the post, or code in markdown would lose its markers.
 async function cleanBody (text, pid) {
-  if (pid && usesColors(text) && text === (await posts.getPostFields(pid, ['content'])).content) {
-    return plugins.hooks.fire('filter:parse.raw', stripMarkdown(text))
+  if (pid && usesColors(text)) {
+    const saved = await getSaved(pid)
+    if (saved && saved.content === text) text = await parseSaved(pid, saved)
   }
 
   return remove(readEquals(text))

@@ -32,7 +32,7 @@ const forum = {
   topics: {},
   // pid -> cid
   posts: {},
-  // pid -> what's in the database
+  // pid -> what's in the database, with markdown: true if that's markdown
   saved: {},
   // cid -> groups that moderate it
   modGroups: { 1: [], 2: ['helpers'] },
@@ -67,11 +67,7 @@ const stubs = {
   './src/routes/helpers': { setupAdminPageRoute () {} },
   './src/socket.io/plugins': {},
   './src/posts/cache': { reset () { forum.resets++ } },
-  './src/plugins': {
-    loadedHooks: {},
-    // Only for filter:parse.raw
-    hooks: { fire: async (hook, text) => require('../library').parseRaw(markdown.render(text)) }
-  },
+  './src/plugins': { loadedHooks: {} },
   './src/user': {
     isAdminOrGlobalMod: async () => false,
     isModerator: async (uid, cid) => uid === alice && String(cid) === '1',
@@ -83,6 +79,7 @@ const stubs = {
     getPostFields: async pid => ({ uid: bob, tid: 1, ...forum.saved[pid] }),
     parsePost: async (postData) => {
       postData.content = postData.sourceContent || postData.content
+      if (postData.markdown) postData.content = markdown.render(postData.content)
       return (await require('../library').parsePost({ postData, type: 'default' })).postData
     }
   },
