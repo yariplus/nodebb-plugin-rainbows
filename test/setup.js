@@ -78,6 +78,7 @@ const stubs = {
     categories: { get: async (cid, uid) => ({ view_deleted: uid === alice }) },
     topics: { filterTids: async (privilege, tids) => tids }
   },
+  './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
   validator: require('validator')
 }
 

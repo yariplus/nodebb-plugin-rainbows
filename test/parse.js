@@ -116,9 +116,35 @@ describe('parse', function () {
     assert.strictEqual(plain(await lib.parseRaw('-=<img src="/a.png">=- -=hi=-')), '<img src="/a.png"> <span class="rainbowified">hi</span>')
   })
 
-  it('leaves empty rainbows and colours it does not know as they are', async function () {
-    for (const text of ['-= =-', '-=<em></em>=-', '-=(nocolour)hi=-']) assert.strictEqual(await lib.parseRaw(text), text)
+  it('leaves empty rainbows as they are', async function () {
+    for (const text of ['-= =-', '-=<em></em>=-', '-=(red)=-']) assert.strictEqual(await lib.parseRaw(text), text)
   })
+
+  it('only reads brackets as options if there is nothing else in them', async function () {
+    const spaced = text => plain(text).replace(/<\/?span[^>]*>/g, '')
+
+    for (const [text, expected] of [
+      ['-=(Solved) My question=-', '(Solved) My question'],
+      ['-=(2024) Summer=-', '(2024) Summer'],
+      ['-=(Welcome)=-', '(Welcome)'],
+      ['-=(red,oops)hi=-', '(red,oops)hi'],
+      ['~[hi]~(there)', 'hi(there)'],
+      ['~[hi]~ (red)', 'hi (red)']
+    ]) {
+      assert.strictEqual(spaced(await lib.parseRaw(text)), expected)
+      assert.ok((await lib.parseRaw(text)).includes('rainbowified'))
+      assert.strictEqual((await lib.cleanFederatedNote({ object: { name: text } })).object.name, expected)
+    }
+
+    for (const options of ['red', 'RED, #f00', '#ff0000,ff0000', 'mirror', 'range:3,bg:blue', 'length:2', 'theme:none', ' ', 'rebeccapurple']) {
+      assert.strictEqual(spaced(await lib.parseRaw('-=(' + options + ')hi=- ~[hi]~(' + options + ')')), 'hi hi', options)
+    }
+  })
+
+  it('skips colours it does not know in themes', withSettings({ themes: '[{"name":"typo","value":"rde,blue"},{"name":"wrong","value":"rde"}]' }, async function () {
+    assert.deepStrictEqual((await lib.parseRaw('-=(theme:typo)ab=-')).match(/#[\da-f]{6}/g), ['#0000ff', '#0000ff'])
+    assert.ok((await lib.parseRaw('-=(theme:wrong)ab=-')).includes('rainbowified'))
+  }))
 
   it('does not take =- into the address of a link', async function () {
     const html = plain(await render('-=https://example.com/a=- and -=(red)see https://example.com/b=-'))
@@ -166,7 +192,7 @@ describe('posts', function () {
       assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), true, groupNames.join())
     }
     assert.strictEqual(await clears(() => lib.onGroupChange({ groupName: 'helpers', uid: bob })), true)
-    assert.strictEqual(await clears(() => lib.onTopicMove({ tid: 1 })), true)
+    assert.strictEqual(await clears(() => lib.onModsMayDiffer({ tid: 1 })), true)
 
     for (const groupNames of [['others'], ['cid:1:privileges:topics:read'], []]) {
       assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), false, groupNames.join())
@@ -176,7 +202,7 @@ describe('posts', function () {
   it('keeps the post cache when everybody may use colours', async function () {
     const before = forum.resets
     await lib.onGroupChange({ groupNames: ['administrators'], uid: bob })
-    await lib.onTopicMove({ tid: 1 })
+    await lib.onModsMayDiffer({ tid: 1 })
     assert.strictEqual(forum.resets, before)
   })
 
@@ -255,6 +281,11 @@ describe('cleaning titles', function () {
     assert.strictEqual(await clean('-=(red)a=- `-=b=-` ~[c]~(blue)'), 'a `-=b=-` c')
     assert.strictEqual(await clean('```\n-=a=- `x`\n```\n-=b=-'), '```\n-=a=- `x`\n```\nb')
     assert.strictEqual(await clean('``-=a=- ` `` -=`=-'), '``-=a=- ` `` `')
+    // Blocks of code, addresses of links
+    for (const text of ['~~~\ni -= 2; y=-2\n~~~', 'x\n\n    i -= 1;\n    x=-1;', '\ti -= 1;\n\tx=-1;', '[a](https://e.com/?a-=1&b=-2)', 'https://e.com/?a-=1&b=-2', '<https://e.com/~[a]~>']) {
+      assert.strictEqual(await clean(text + '\n\n-=b=-'), text + '\n\nb')
+    }
+    assert.strictEqual(await clean('-=https://e.com/a=- ~[https://e.com/b]~(red), -=x\n    y=-'), 'https://e.com/a https://e.com/b, x\n    y')
     assert.strictEqual((await lib.cleanFederatedNote({ object: { source: null } })).object.source, null)
   })
 
@@ -274,10 +305,31 @@ describe('cleaning titles', function () {
     assert.strictEqual(html, '<a>Hi a &#x3D; b</a>')
   })
 
+  it('leaves code in the text version of emails alone', async function () {
+    const { plaintext } = await lib.cleanEmail({ html: '<p>-=Hi=-</p><pre><code>if (a &lt; b) i -= 1;\nx=-1;</code></pre>', plaintext: '-=Hi=-\n\nif (a < b) i -= 1;\nx=-1;' })
+    assert.strictEqual(plaintext, 'Hi\n\nif (a < b) i -= 1;\nx=-1;')
+  })
+
+  it('takes the markers out of posts in notifications', async function () {
+    const { data } = await lib.cleanNotification({ data: { bodyLong: '<p>-=(red,blue)hello=- <code>-=a=-</code> ~[you]~ -&#x3D;x&#x3D;-</p>' } })
+    assert.strictEqual(data.bodyLong, '<p>hello <code>-=a=-</code> you x</p>')
+  })
+
+  it('never leaves a title empty', async function () {
+    for (const title of ['-=(red)=-', '-= =-']) {
+      assert.strictEqual((await lib.cleanFederatedNote({ object: { name: title } })).object.name, title)
+    }
+  })
+
   it('takes the markers out of the chat list', async function () {
     const data = await lib.cleanTeaser({ teaser: { content: '-=(red)hello=- ~[you]~(blue) there' } })
     assert.strictEqual(data.teaser.content, 'hello you there')
     assert.strictEqual((await lib.cleanTeaser({ teaser: null })).teaser, null)
+
+    const code = 'use `i -= 1` and `x=-1`'
+    assert.strictEqual((await lib.cleanTeaser({ teaser: { content: code } })).teaser.content, code)
+    const old = code.replace(/`/g, '&#96;')
+    assert.strictEqual((await lib.cleanTeaser({ teaser: { content: old } })).teaser.content, old)
   })
 
   it('keeps a brightness of 0 (#32)', async function () {
@@ -328,6 +380,10 @@ describe('topic titles', function () {
       { tid: 1, title: colouredTitle, plain: 'A & B <ok>' },
       { tid: 'a-b', title: colouredTitle, plain: 'A & B <ok>' }
     ])
+
+    // NodeBB 4.13 and older escape [[ in both.
+    forum.topics = { 1: { tid: 1, title: '-=a=- &lsqb;&lsqb;b&rsqb;&rsqb;', titleRaw: '-=a=- &lsqb;&lsqb;b&rsqb;&rsqb;' } }
+    assert.strictEqual((await colorTopics({ uid: bob }, { tids: [1] })).topics[0].plain, 'a [[b]]')
   })
 
   it('takes the markers out of titles all over a page', async function () {
@@ -339,7 +395,8 @@ describe('topic titles', function () {
       breadcrumbs: [{ text: title }],
       merger: { mergedIntoTitle: title },
       forker: { forkedFromTitle: title },
-      posts: [{ topic: { title } }]
+      posts: [{ topic: { title } }],
+      history: { flags: [{ pid: 1, title }] }
     })
     assert.ok(topic.rainbowTitle)
     delete topic.rainbowTitle
@@ -362,6 +419,41 @@ describe('topic titles', function () {
     assert.strictEqual((await lib.cleanComposer({ title, isMain: true })).title, title)
   })
 
+  it('cleans titles that end in the middle of a rainbow', async function () {
+    const create = async (title, content = '-=long=-') => (await lib.cleanGeneratedTitle({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
+
+    assert.deepStrictEqual(await create('-=(red,blue)Good morning.'), { tid: 5, title: 'Good morning.', slug: '5/good-morning', generatedTitle: 1 })
+    assert.strictEqual((await create('-=a=- ~[b')).title, '-=a=- b')
+    assert.strictEqual((await create('-=(Solved) b')).title, '(Solved) b')
+    for (const title of ['-=a=- b', 'plain', '-=']) assert.strictEqual((await create(title)).slug, '5/old')
+    assert.strictEqual((await create('i -= 1 is code', 'i -= 1 is code. Really.')).title, 'i -= 1 is code')
+
+    const typed = { topic: { title: '-=typed' }, data: { content: '-=a=-' } }
+    assert.strictEqual((await lib.cleanGeneratedTitle(typed)).topic.title, '-=typed')
+  })
+
+  it('takes the markers out of titles in responses', async function () {
+    let middleware
+    await lib.onLoad({ app: { use: fn => { middleware = fn } }, router: {} })
+
+    const send = (path, body, method = 'GET') => {
+      let sent
+      const res = { json: (body) => { sent = body } }
+      let passed = false
+      middleware({ path, method }, res, () => { passed = true })
+      assert.ok(passed)
+      res.json(body)
+      return sent
+    }
+
+    assert.strictEqual(send('/api/v3/topics/1', { response: { tid: 1, title } }).response.title, 'A & B <ok>')
+    assert.strictEqual(send('/forum/api/v3/posts/1/diffs/2', { response: { pid: 1, topic: { title } } }).response.topic.title, 'A & B <ok>')
+    assert.strictEqual(send('/api/v3/topics', { response: { tid: 1, title } }, 'POST').response.title, title)
+    assert.strictEqual(send('/topic/1', { name: title }).name, 'A & B <ok>')
+    assert.strictEqual(send('/user/bob', { name: title }).name, title)
+    assert.strictEqual(send('/api/v3/ping', null), null)
+  })
+
   it('takes the markers out of quick search results', async function () {
     const { result } = await lib.cleanSearch({ result: { posts: [{ topic: { title } }, null] } })
     assert.strictEqual(result.posts[0].topic.title, 'A & B <ok>')
@@ -382,9 +474,13 @@ describe('composer preview', function () {
     assert.strictEqual(plain(html), '<span class="rainbowified">&lt;b&gt;a&lt;&#x2F;b&gt;&amp;</span>')
   })
 
-  it('is only for signed-in users', async function () {
-    await assert.rejects(preview('~[a]~', 0))
+  it('works for guests, since forums can let them post', async function () {
+    assert.ok((await preview('~[a]~', 0)).includes('rainbowified'))
   })
+
+  it('is off when rainbows in posts are', withSettings({ postsEnabled: 'off' }, async function () {
+    await assert.rejects(preview('~[a]~'))
+  }))
 
   it('refuses long text', async function () {
     await assert.rejects(preview('~[' + 'a'.repeat(3000) + ']~'))
@@ -393,9 +489,12 @@ describe('composer preview', function () {
 
 describe('hardening', function () {
   // The pattern the plugin used before, to check the new matching against.
-  const oldPattern = /-=[^\0]+?=-|~\[[^\0]+?\]~(?:\([\w\d:,# ]*?\))?/g
+  // It took anything in the brackets as options. With the pieces used below,
+  // only red and empty ones are.
+  const options = '\\( *(?:red)? *(?:, *(?:red)? *)*\\)'
+  const oldPattern = new RegExp('-=[^\\0]+?=-|~\\[[^\\0]+?\\]~(?:' + options + ')?', 'g')
   const oldContent = match => match.startsWith('-=')
-    ? match.slice(2, -2).replace(/^\([\w\d:,# ]+?\)/, '')
+    ? match.slice(2, -2).replace(new RegExp('^(?!\\(\\))' + options), '')
     : match.slice(2, match.lastIndexOf(']~'))
   const strip = async text => (await lib.cleanFederatedNote({ object: { name: text } })).object.name
 
@@ -414,17 +513,25 @@ describe('hardening', function () {
   })
 
   it('finds the same rainbows as the old pattern', async function () {
-    const pieces = ['-=', '=-', '~[', ']~', '(', ')', 'red', ',', ':', '#', ' ', 'a', 'b', '\n', '\0', '-', '=', '~']
+    const pieces = ['-=', '-=', '-=(', '=-', '=-', '~[', '~[', ']~', ']~(', '(', ')', ')', 'red', 'red', ',', ':', '#', ' ', 'x', 'y', '\n', '\0', '-', '=', '~']
     let seed = 1
-    const random = n => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n }
+    const random = (n) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff
+      return (seed >>> 12) % n
+    }
+    let options = 0
 
     for (let i = 0; i < 20000; i++) {
       let text = ''
       for (let n = 1 + random(25); n > 0; n--) text += pieces[random(pieces.length)]
 
       const expected = text.replace(oldPattern, oldContent)
-      assert.strictEqual(await strip(text), expected, JSON.stringify(text))
+      if (/-=\([^)]*red[^)]*\)[^\0]*=-/.test(text)) options++
+      // Text that would end up empty is left alone.
+      assert.strictEqual(await strip(text), expected.trim() ? expected : text, JSON.stringify(text))
     }
+
+    assert.ok(options > 200, 'only ' + options + ' with options')
   })
 
   it('limits how much colouring can grow a post', async function () {
@@ -443,6 +550,13 @@ describe('hardening', function () {
   it('still colours every character of shorter rainbows', async function () {
     const html = await lib.parseRaw('<p>-=' + 'a'.repeat(1000) + '=-</p>')
     assert.strictEqual(html.match(/<span style="color:#/g).length, 1000)
+  })
+
+  it('takes linear time on rainbows that stay plain', async function () {
+    this.timeout(10000)
+    const start = Date.now()
+    for (const piece of ['-=<img src="a">=-<br>', '-= =-<br>', '-=(oops)a=-<br>', '~[a]~(oops)<br>', '-=<code>a</code>=-<br>']) await lib.parseRaw(piece.repeat(30000))
+    assert.ok(Date.now() - start < 3000, 'took ' + (Date.now() - start) + 'ms')
   })
 
   it('does not let themes expand without limit', async function () {

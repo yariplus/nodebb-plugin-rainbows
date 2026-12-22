@@ -16,6 +16,7 @@
 		{ "hook": "filter:messaging.getTeaser", "method": "cleanTeaser" },
 		{ "hook": "filter:middleware.render",  "method": "parseController" },
 		{ "hook": "filter:topics.get",         "method": "cleanTopics", "priority": 100 },
+		{ "hook": "filter:topic.create",       "method": "cleanGeneratedTitle" },
 		{ "hook": "filter:search.contentGetResult", "method": "cleanSearch" },
 		{ "hook": "filter:composer.push",      "method": "cleanComposer" },
 		{ "hook": "filter:admin.header.build", "method": "adminHeader" },
@@ -27,7 +28,10 @@
 		{ "hook": "filter:activitypub.mocks.note", "method": "cleanFederatedNote" },
 		{ "hook": "action:group.join",         "method": "onGroupChange" },
 		{ "hook": "action:group.leave",        "method": "onGroupChange" },
-		{ "hook": "action:topic.move",         "method": "onTopicMove" }
+		{ "hook": "action:groups.destroy",     "method": "onModsMayDiffer" },
+		{ "hook": "action:topic.move",         "method": "onModsMayDiffer" },
+		{ "hook": "action:post.move",          "method": "onModsMayDiffer" },
+		{ "hook": "action:post.changeOwner",   "method": "onModsMayDiffer" }
 	],
 	"scripts": [
 		"public/js/client.js"

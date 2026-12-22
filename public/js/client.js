@@ -14,12 +14,30 @@
 
   const escapeHtml = text => $('<div>').text(text).html()
 
+  // A rough version of what the server does (see findRainbows in library.js),
+  // for text that's only in the browser.
+  const RAINBOW = /-=(\([^()]*\))?([^]+?)=-|~\[([^]+?)\]~(\([^()]*\))?/g
+
+  // Brackets with something else than options in them are part of the text.
+  const isOptions = brackets => brackets.slice(1, -1).replace(/ /g, '').split(',').every(option =>
+    option === '' || option === 'mirror' || /^(?:range|length|theme|bg|bgcolor):/.test(option) || CSS.supports('color', option))
+
+  const readBrackets = brackets => brackets && !isOptions(brackets) ? brackets : ''
+
+  // Take the markers and options out of the rainbows in text.
+  const plainText = text => String(text).replace(RAINBOW, (match, before, dash, tilde, after) =>
+    dash === undefined ? tilde + readBrackets(after) : readBrackets(before) + dash)
+
   // Composer button + dialog
   if (settings.postsEnabled) {
     // First event is the popup composer, second is the full-page one.
     $(window).one('action:composer.loaded action:composer.enhanced', function () {
       require(['composer/formatting'], function (formatting) {
-        formatting.addButtonDispatch('rainbows', openDialog)
+        formatting.addButtonDispatch('rainbows', function (textarea, selectionStart, selectionEnd) {
+          // The dialog would open behind a composer that fills the screen.
+          formatting.exitFullscreen()
+          openDialog(textarea, selectionStart, selectionEnd)
+        })
       })
     })
   }
@@ -43,8 +61,39 @@
     }, failed)
   }
 
+  // What to put in the new rainbow: { start, end, text }, where text is what's
+  // between start and end, without any rainbows that are there already.
+  function readSelection (value, start, end) {
+    const selected = value.slice(start, end)
+
+    // Leave out the spaces around it. If there's nothing else, only use start.
+    if (selected.trim()) {
+      start += selected.length - selected.trimStart().length
+      end -= selected.length - selected.trimEnd().length
+    } else {
+      end = start
+    }
+
+    // If it's in a rainbow, change all of that one.
+    for (const match of value.matchAll(RAINBOW)) {
+      const from = match.index
+      const to = from + match[0].length
+      const content = match[2] === undefined ? match[3] : match[2]
+      const inside = start === end ? from < start && to > end : from <= start && to >= end
+
+      // Skip code like i -= 1
+      if (inside && content === content.trim()) {
+        start = from
+        end = to
+        break
+      }
+    }
+
+    return { start, end, text: plainText(value.slice(start, end)) }
+  }
+
   function buildDialog (translator, example, textarea, selectionStart, selectionEnd) {
-    const selection = $(textarea).val().slice(selectionStart, selectionEnd)
+    const { start, end, text } = readSelection($(textarea).val(), selectionStart, selectionEnd)
     const colors = []
     const themes = Array.isArray(settings.themes) ? settings.themes : []
     let theme = ''
@@ -94,7 +143,7 @@
 
       function preview () {
         // Server escapes the text. Long selections are cut to 500 chars.
-        socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(selection || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
+        socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(text || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
           if (err) return console.error(err)
           $body.find('.rainbows-preview').html(html)
         })
@@ -123,13 +172,17 @@
 
       function insert () {
         require(['composer/controls', 'composer/preview'], function (controls, composerPreview) {
-          if (selectionStart === selectionEnd) {
-            controls.insertIntoTextarea(textarea, '~[' + example + ']~' + options())
-            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionStart + 2 + example.length)
-          } else {
+          const inserted = text || example
+
+          controls.updateTextareaSelection(textarea, start, end)
+          if (start === end) {
+            controls.insertIntoTextarea(textarea, '~[' + inserted + ']~' + options())
+          } else if (text === $(textarea).val().slice(start, end)) {
             controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + options())
-            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
+          } else {
+            controls.replaceSelectionInTextareaWith(textarea, '~[' + inserted + ']~' + options())
           }
+          controls.updateTextareaSelection(textarea, start + 2, start + 2 + inserted.length)
 
           composerPreview.render($(textarea).parents('[component="composer"]'))
         })
@@ -139,11 +192,15 @@
         title: translated[1],
         message: $body,
         className: 'rainbows-modal',
+        onEscape: true,
         buttons: {
           cancel: { label: translated[2], className: 'btn-link' },
           insert: { label: translated[3], className: 'btn-primary', callback: insert }
         }
-      }).on('hidden.bs.modal', function () { dialogOpen = false })
+      }).on('hidden.bs.modal', function () {
+        dialogOpen = false
+        textarea.focus()
+      })
 
       preview()
     })
@@ -165,7 +222,12 @@
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
       $tags.each(function () {
+        // The x that removes a tag from the search filters
+        if ($(this).is('[component="tag/filter/delete"]')) return
+
         const tag = String($(this).attr('data-tag'))
+        // In the tag filter, the name has a colour of its own.
+        const name = $(this).find('[component="tag-markup"]')[0] || this
         const x = index(tag, 0)
         const y = index(tag, 1)
         const z = index(tag, 2)
@@ -175,7 +237,7 @@
         const lum = 95 - y / 6 - lumModifier
 
         // Harmony sets tag colours with !important, so we have to as well.
-        this.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
+        name.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
       })
     }
 
@@ -227,18 +289,33 @@
         })
 
         // NodeBB uses these for the composer and share links. Up to 4.13 title
-        // is html, and titleRaw is the text.
+        // is html, titleRaw is the text, and both have [[ escaped.
         const old = ajaxify.data.titleRaw !== undefined
-        ajaxify.data.title = old ? escapeHtml(topic.plain) : topic.plain
-        if (old) ajaxify.data.titleRaw = topic.plain
+        const escaped = topic.plain.replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;')
+        ajaxify.data.title = old ? escapeHtml(topic.plain).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;') : topic.plain
+        if (old) ajaxify.data.titleRaw = escaped
       })
     })
   }
 
-  // NodeBB shows an edited title as typed, markers and all, so fetch it again.
+  // NodeBB shows an edited title as typed, markers and all. This runs before
+  // NodeBB's own listener, so take them out, and then ask for the colours.
   // This is needed with coloured titles off too.
-  $(window).on('action:posts.edited', function (ev, data) {
-    if (data && data.topic && data.topic.renamed) askTopicPage()
+  socket.on('event:post_edited', function (data) {
+    if (!data || !data.topic || !data.topic.renamed || !data.topic.title) return
+
+    const plain = plainText(data.topic.title)
+    if (plain === data.topic.title) return
+
+    data.topic.title = plain
+    if (onTopicPage() && String(data.topic.tid) === String(ajaxify.data.tid)) askTopicPage()
+  })
+
+  // The World page shows the titles of new posts as they come in.
+  socket.on('event:new_post', function (data) {
+    (data && Array.isArray(data.posts) ? data.posts : []).forEach(function (post) {
+      if (post && post.topic && post.topic.title) post.topic.title = plainText(post.topic.title)
+    })
   })
 
   // Titles arrive plain, with the coloured html in rainbowTitle (see

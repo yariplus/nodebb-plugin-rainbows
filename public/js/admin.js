@@ -68,9 +68,26 @@ define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function 
 
     $form.find('#rainbows-add-theme').on('click', function () { addTheme() })
 
-    settings.load('rainbows', $form, function (err, values) {
-      if (err) return alerts.error(err)
+    let loaded = false
 
+    function load () {
+      if (loaded) return
+
+      settings.load('rainbows', $form, function (err, values) {
+        if (loaded) return
+        if (err) return alerts.error(err)
+
+        loaded = true
+        show(values)
+      })
+    }
+
+    // If the connection drops first, the answer never comes, so ask again.
+    $(window).on('action:reconnected', load)
+    $(window).one('action:ajaxify.start', function () { $(window).off('action:reconnected', load) })
+    load()
+
+    function show (values) {
       let themes
       try {
         themes = JSON.parse(values.themes)
@@ -78,7 +95,7 @@ define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function 
       ;(Array.isArray(themes) ? themes : []).forEach(addTheme)
 
       $save.prop('disabled', false)
-    })
+    }
 
     $save.on('click', function (ev) {
       ev.preventDefault()

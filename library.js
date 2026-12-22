@@ -14,6 +14,7 @@ const postCache = NodeBB('./src/posts/cache')
 const pubsub = NodeBB('./src/pubsub')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
 const routeHelpers = NodeBB('./src/routes/helpers')
+const slugify = NodeBB('./src/slugify')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
@@ -56,9 +57,9 @@ exports.onLoad = async function ({ app, router }) {
   await loadSettings()
   runBeforeLinkPreview()
 
-  // Core RSS routes output raw topic titles and have no hook for them, so
+  // A few places in NodeBB send titles as saved and have no hook for them, so
   // strip the markers from the response on the way out.
-  if (app) app.use(cleanFeeds)
+  if (app) app.use(cleanResponses)
 
   routeHelpers.setupAdminPageRoute(router, '/admin/plugins/rainbows', (req, res) => {
     res.render('admin/plugins/rainbows', { title: '[[rainbows:rainbows]]' })
@@ -70,11 +71,12 @@ exports.onLoad = async function ({ app, router }) {
   })
 
   SocketPlugins.rainbows = {
-    // Composer dialog preview, for signed-in users only. Just escapes and
-    // colours the text. Don't run it through filter:parse.raw here, or any
-    // logged-in user could poke at every parser plugin through this socket.
+    // Composer dialog preview. Forums can let guests post, so they can use it
+    // too. Just escapes and colours the text. Don't run it through
+    // filter:parse.raw here, or anyone could poke at every parser plugin
+    // through this socket.
     colorPost: async function (socket, data) {
-      if (!socket.uid || socket.uid <= 0 || !enabled('postsEnabled')) throw new Error('[[error:no-privileges]]')
+      if (!enabled('postsEnabled')) throw new Error('[[error:no-privileges]]')
 
       const text = String(data || '')
       if (text.length > MAX_PREVIEW) throw new Error('[[error:invalid-data]]')
@@ -259,7 +261,7 @@ async function isAnyMod (uid) {
 
 // Posts are cached with or without their colours. When only moderators may
 // use them, that has to be redone once somebody becomes or stops being one,
-// or a topic goes to a category with other moderators.
+// or a post gets another author or goes to a category with other moderators.
 const MOD_GROUP = /^(?:administrators|Global Moderators|cid:.+:privileges:(?:groups:)?moderate)$/
 
 exports.onGroupChange = async function (data) {
@@ -281,12 +283,34 @@ async function areModGroups (names) {
   return found.some(list => list.some(Boolean))
 }
 
-exports.onTopicMove = async function () {
+// A topic or post was moved, a post got another owner, or a group was deleted.
+exports.onModsMayDiffer = async function () {
   if (enabled('postsEnabled') && enabled('postsModsOnly')) postCache.reset()
 }
 
 // Only allow colour names and hex codes, since this goes into a style attribute.
 const isColor = value => /^(?:#[\da-f]{3,8}|[a-z]+)$/i.test(value)
+
+// The colour names used so far that RainbowVis knows
+const colourNames = new Set()
+
+// Whether a rainbow can have this colour.
+function isRainbowColour (value) {
+  if (/^#[\da-f]{3}$|^#?[\da-f]{6}$/i.test(value)) return true
+  if (!/^[a-z]{3,20}$/i.test(value)) return false
+
+  const name = gradientColour(value.toLowerCase())
+  if (colourNames.has(name)) return true
+
+  try {
+    new RainbowVis().setSpectrum(name, name)
+  } catch (err) {
+    return false
+  }
+
+  colourNames.add(name)
+  return true
+}
 
 // RainbowVis only reads six digit hex codes and an older list of colour
 // names, so turn #f00 into #ff0000 and add the name it lacks.
@@ -298,6 +322,11 @@ function gradientColour (value) {
 
 // Most colours one rainbow can have. More would only be squeezed together.
 const MAX_COLOURS = 100
+
+// Whether text, from between two brackets, is a list of options. If not, like
+// the (Solved) in -=(Solved) My question=-, it's part of the text.
+const isOptions = text => text.replace(/ +/g, '').split(',').every(option =>
+  option === '' || option === 'mirror' || /^(?:range|length|theme|bg|bgcolor):/.test(option) || isRainbowColour(option))
 
 // Parse one option into options.
 function readOption (options, option) {
@@ -322,7 +351,7 @@ function readOption (options, option) {
   } else {
     if (option[0] === 'mirror') {
       options.mirror = true
-    } else if (options.colors.length < MAX_COLOURS) {
+    } else if (options.colors.length < MAX_COLOURS && isRainbowColour(option[0])) {
       options.colors.push(gradientColour(option[0]))
     }
   }
@@ -375,8 +404,16 @@ function optionsEnd (text, from, to) {
   return from
 }
 
+// Read the options between the brackets from start to end, or null if they're
+// something else.
+function optionsIn (text, start, end) {
+  const options = text.slice(start, end).replaceAll(ESCAPED_COMMA, ',')
+  return isOptions(options) ? options : null
+}
+
 // Find the rainbows in text, left to right: -=text=- or ~[text]~(options).
-// Gives the same matches as the old regex. Each one is
+// Gives the same matches as the old regex, except that brackets with
+// something else than options in them are part of the text. Each one is
 // { start, end, contentStart, contentEnd, options }, where options is the
 // text between the brackets, or ''. With first set, stops at the first one.
 function findRainbows (text, first) {
@@ -425,21 +462,23 @@ function findIn (text, offset, found, first) {
       // -=(options)text=-
       if (text[start + 2] === '(') {
         const i = optionsEnd(text, start + 3, close)
-        if (i > start + 3 && i < close && text[i] === ')') {
-          options = text.slice(start + 3, i)
+        const found = i > start + 3 && i < close && text[i] === ')' ? optionsIn(text, start + 3, i) : null
+        if (found !== null) {
+          options = found
           contentStart = i + 1
         }
       }
     } else if (text[end] === '(') {
       // ~[text]~(options)
       const i = optionsEnd(text, end + 1, text.length)
-      if (text[i] === ')') {
-        options = text.slice(end + 1, i)
+      const found = text[i] === ')' ? optionsIn(text, end + 1, i) : null
+      if (found !== null) {
+        options = found
         end = i + 1
       }
     }
 
-    found.push({ start: offset + start, end: offset + end, contentStart: offset + contentStart, contentEnd: offset + close, options: options.replaceAll(ESCAPED_COMMA, ',') })
+    found.push({ start: offset + start, end: offset + end, contentStart: offset + contentStart, contentEnd: offset + close, options })
     if (first) return
     pos = end
   }
@@ -515,10 +554,10 @@ const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 const SPACE_OR_ENTITY = /(\s+)|&(?:#\d+|#x[\da-f]+|[a-z][\da-z]*);/gi
 
-function tokenize (text, from, to, ranges) {
+// r is the index of a range at or before from.
+function tokenize (text, from, to, ranges, r) {
   const tokens = []
   let pos = from
-  let r = 0
 
   while (r < ranges.length && ranges[r][1] <= from) r++
 
@@ -645,10 +684,11 @@ function parse (text) {
     // with more tags in it than spans left can't fit.
     let tags = 0
     while (r < ranges.length && ranges[r][0] < rainbow.start) r++
+    const firstRange = r
     while (r < ranges.length && ranges[r][0] < rainbow.end) { tags++; r++ }
 
     const fits = budget > 0 && tags < budget
-    const prepared = fits ? prepare(text, rainbow, ranges) : undefined
+    const prepared = fits ? prepare(text, rainbow, ranges, firstRange) : undefined
 
     if (prepared !== null) {
       const coloured = prepared ? render(prepared, perColour) : null
@@ -679,10 +719,10 @@ const ONLY_LINK = /^\s*<a\s[^>]*>[^<]*<\/a>\s*$/i
 const VISIBLE_TAG = /^<(?:img|picture|video|audio|iframe|embed|object|svg|code|pre)\b/i
 
 // Read a rainbow's options and split its content into tokens. Returns null
-// if it's empty or a colour isn't valid, so the rainbow is left as it is, or
-// undefined if there's something in it but no text to colour, like an emoji,
-// so that only its markers are taken out.
-function prepare (text, rainbow, ranges) {
+// if it's empty, so the rainbow is left as it is, or undefined if there's
+// something in it but no text to colour, like an emoji, so that only its
+// markers are taken out.
+function prepare (text, rainbow, ranges, r) {
   const options = {
     range: 0,
     colors: [],
@@ -694,7 +734,7 @@ function prepare (text, rainbow, ranges) {
     if (option !== '') readOption(options, option)
   })
 
-  const tokens = tokenize(text, rainbow.contentStart, rainbow.contentEnd, ranges)
+  const tokens = tokenize(text, rainbow.contentStart, rainbow.contentEnd, ranges, r)
   const characters = tokens.filter(token => token.type === 'character').length
 
   if (!characters) return tokens.some(token => token.type === 'html' && VISIBLE_TAG.test(token.text)) ? undefined : null
@@ -707,13 +747,7 @@ function prepare (text, rainbow, ranges) {
   // mirror: red,blue -> red,blue,red
   if (options.mirror) options.colors = options.colors.concat(options.colors.slice(0, -1).reverse())
 
-  const vis = new RainbowVis()
-
-  try {
-    vis.setSpectrumByArray(options.colors)
-  } catch (e) {
-    return null
-  }
+  const vis = new RainbowVis().setSpectrumByArray(options.colors)
 
   return { options, ownColors, tokens, characters, vis }
 }
@@ -809,7 +843,10 @@ function strip (text, html) {
 
   text = html ? freeLinks(String(text)) : String(text)
 
-  return stripMarkers(text, html ? mask(text, htmlRanges(text)) : text)
+  const stripped = stripMarkers(text, html ? mask(text, htmlRanges(text)) : text)
+
+  // Don't leave a title with nothing in it.
+  return stripped.trim() ? stripped : text
 }
 
 // masked is text with the parts to leave alone blanked out.
@@ -885,11 +922,11 @@ function uncolour (html) {
   return html.replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
 }
 
-// The latest message in the chat list is plain text and isn't parsed, so
-// just take the markers out.
+// The latest message in the chat list isn't parsed, so just take the markers
+// out.
 exports.cleanTeaser = async function (data) {
   if (data && data.teaser && typeof data.teaser.content === 'string') {
-    data.teaser.content = strip(data.teaser.content, false)
+    data.teaser.content = stripMarkdown(data.teaser.content)
   }
 
   return data
@@ -987,6 +1024,26 @@ async function canSeeDeleted (topic, uid) {
   return topic.isOwner || (await privileges.categories.get(topic.cid, uid)).view_deleted
 }
 
+// A topic without a title gets the first sentence of the post as its title. If
+// that ends in the middle of a rainbow, take out the marker it starts with.
+exports.cleanGeneratedTitle = async function (data) {
+  const { topic, data: { content, sourceContent } = {} } = data
+
+  if (topic && topic.generatedTitle && typeof topic.title === 'string' && usesColors(sourceContent || content)) {
+    const last = findRainbows(topic.title).pop()
+    const end = last ? last.end : 0
+    const title = topic.title.slice(0, end) + topic.title.slice(end).replace(/~\[|-=(?:\(([^()]*)\))?/, (match, options) =>
+      options === undefined || isOptions(options) ? '' : '(' + options + ')')
+
+    if (title !== topic.title && title.trim()) {
+      topic.title = title
+      topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
+    }
+  }
+
+  return data
+}
+
 // The dropdown with search results. The search page gets cleaned here too.
 exports.cleanSearch = async function (data) {
   const found = data && data.result && data.result.posts
@@ -1036,7 +1093,8 @@ async function colorTopics (tids, uid) {
     return {
       tid: topic.tid,
       title: colored || withEmoji(titleHtml(topic), topic.titleEmoji),
-      plain: topic.titleRaw === undefined ? topic.title : topic.titleRaw
+      // titleRaw has [[ escaped, but isn't html otherwise.
+      plain: topic.titleRaw === undefined ? topic.title : topic.titleRaw.replace(/&lsqb;/g, '[').replace(/&rsqb;/g, ']')
     }
   }))
 }
@@ -1080,19 +1138,22 @@ exports.cleanNotification = async function (data) {
     ;['bodyShort', 'subject', 'topicTitle'].forEach((key) => {
       if (typeof notification[key] === 'string') notification[key] = strip(notification[key], false)
     })
+
+    // The post, which NodeBB sometimes puts in before it's been coloured
+    if (typeof notification.bodyLong === 'string') notification.bodyLong = remove(readEquals(notification.bodyLong))
   }
 
   return data
 }
 
+// The templates write = as &#x3D;
+const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-')
+
 exports.cleanEmail = async function (data) {
   if (data) {
-    ;['subject', 'plaintext'].forEach((key) => {
-      if (typeof data[key] === 'string') data[key] = strip(data[key], false)
-    })
-
-    // The templates write = in titles as &#x3D;
-    if (typeof data.html === 'string') data.html = remove(data.html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-'))
+    if (typeof data.subject === 'string') data.subject = strip(data.subject, false)
+    if (typeof data.html === 'string') data.html = remove(readEquals(data.html))
+    if (typeof data.plaintext === 'string') data.plaintext = stripMarkers(data.plaintext, maskCodeOf(data.html, data.plaintext))
   }
 
   return data
@@ -1114,34 +1175,112 @@ exports.cleanFederatedNote = async function (data) {
   return data
 }
 
-// Take the markers out of markdown, except in `code`.
+// Blank out the lines of text that are code in html, which text was made from.
+function maskCodeOf (html, text) {
+  if (typeof html !== 'string' || !usesColors(text)) return text
+
+  const lines = new Set()
+
+  htmlRanges(html).forEach(([start, end]) => {
+    if (!codeTag(html, start)) return
+
+    unescape(html.slice(start, end).replace(/<[^>]*>/g, '')).split('\n').forEach((line) => {
+      if (/-=|=-|~\[|\]~/.test(line)) lines.add(line.trim())
+    })
+  })
+
+  return [...lines].reduce((masked, line) => masked.split(line).join('\u0001'.repeat(line.length)), text)
+}
+
+const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#x27;': "'", '&amp;': '&' }
+const unescape = html => html.replace(/&(?:lt|gt|quot|#39|#x27|amp);/g, entity => ENTITIES[entity])
+
+// Take the markers out of markdown, except in code and links.
 function stripMarkdown (text) {
-  return stripMarkers(text, mask(text, markdownCode(text)))
+  return stripMarkers(text, maskMarkdown(text))
+}
+
+// Blank out the code and addresses in markdown.
+function maskMarkdown (text) {
+  const blank = match => '\u0001'.repeat(match.length)
+
+  // Blocks of code: between lines of ``` or ~~~, or after an empty line and
+  // indented.
+  let fence = null
+  let block = true
+
+  const lines = text.split('\n').map((line) => {
+    const mark = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line)
+
+    if (fence) {
+      if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = null
+      return blank(line)
+    }
+    if (mark && !(mark[1][0] === '`' && mark[2].includes('`'))) {
+      fence = mark[1]
+      return blank(line)
+    }
+
+    const empty = !line.trim()
+    block = empty || (block && /^(?: {4}|\t)/.test(line))
+    return block && !empty ? blank(line) : line
+  })
+
+  // A rainbow around a bare link ends where the address does.
+  return mask(lines.join('\n'), markdownCode(lines.join('\n')))
+    .replace(/\]\([^\s()]*/g, blank)
+    .replace(/\bhttps?:\/\/[^\s<>]+/g, (link) => {
+      const end = link.search(/=-$|=-(?=[^\w%&=/-])|\]~/)
+      return end === -1 ? blank(link) : blank(link.slice(0, end)) + link.slice(end)
+    })
 }
 
 // Find the `code` in markdown, as [start, end] pairs in order. It runs from
-// some backticks to the next time there are as many in a row.
+// some backticks to the next time there are as many in a row. Chat messages
+// can have them as &#96;.
 function markdownCode (text) {
-  const runs = [...text.matchAll(/`+/g)]
+  const runs = [...text.matchAll(/(?:`|&#96;)+/g)]
   const last = {}
-  runs.forEach((run, i) => { last[run[0].length] = i })
+  runs.forEach((run, i) => { last[run[0]] = i })
 
   const ranges = []
 
   for (let i = 0; i < runs.length; i++) {
-    const { 0: { length }, index } = runs[i]
-    if (last[length] === i) continue
+    const { 0: ticks, index } = runs[i]
+    if (last[ticks] === i) continue
 
-    do i++; while (runs[i][0].length !== length)
-    ranges.push([index, runs[i].index + length])
+    do i++; while (runs[i][0] !== ticks)
+    ranges.push([index, runs[i].index + ticks.length])
   }
 
   return ranges
 }
 
-function cleanFeeds (req, res, next) {
-  if (!/\.rss$/.test(req.path)) return next()
+function cleanResponses (req, res, next) {
+  if (/\.rss$/.test(req.path)) {
+    cleanFeed(res)
+  } else if (req.method === 'GET' && /\/api\/v3\//.test(req.path)) {
+    // For the draft list, moving posts, merging topics and the edit history
+    cleanJSON(res, (body) => { stripTitles(body.response, 0) })
+  } else if (/\/topic\/[^/]+$/.test(req.path)) {
+    // The topic as other servers get it
+    cleanJSON(res, (body) => { if (typeof body.name === 'string') body.name = strip(body.name, false) })
+  }
 
+  next()
+}
+
+function cleanJSON (res, clean) {
+  const json = res.json
+
+  res.json = function (body) {
+    if (body && typeof body === 'object') clean(body)
+
+    return json.call(this, body)
+  }
+}
+
+function cleanFeed (res) {
   const send = res.send
 
   res.send = function (body) {
@@ -1152,8 +1291,6 @@ function cleanFeeds (req, res, next) {
 
     return send.call(this, body)
   }
-
-  next()
 }
 
 // Strip the markers from every <title> in a feed.
@@ -1206,7 +1343,7 @@ exports.renderHeader = async function (data) {
 }
 
 // Strip markers from any remaining topic titles in the page data (objects
-// with tid + title, or a `topic` object with a title), and from the "replied
+// with a title and a tid or pid, or a `topic` object with a title), and from the "replied
 // in" line of feeds, which has one in it.
 function stripTitles (node, depth, isTopic) {
   if (!node || typeof node !== 'object' || depth > 8) return
@@ -1216,7 +1353,7 @@ function stripTitles (node, depth, isTopic) {
     return
   }
 
-  if (typeof node.title === 'string' && (node.tid || isTopic) && usesColors(node.title)) stripTitle(node)
+  if (typeof node.title === 'string' && (node.tid || node.pid || isTopic) && usesColors(node.title)) stripTitle(node)
   if (typeof node.repliedString === 'string') node.repliedString = strip(node.repliedString, false)
 
   Object.keys(node).forEach((key) => {
