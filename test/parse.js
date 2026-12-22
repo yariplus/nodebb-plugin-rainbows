@@ -674,6 +674,17 @@ describe('hardening', function () {
     assert.ok(Date.now() - start < 2000, 'took ' + (Date.now() - start) + 'ms')
   })
 
+  it('takes linear time on many rainbows', async function () {
+    this.timeout(60000)
+    const start = Date.now()
+    for (const piece of ['-=a=- ', '-=a=-', '~[]~', ']~~[']) {
+      const text = piece.repeat(Math.ceil(600000 / piece.length)) + '~[b]~'
+      await lib.parseRaw(text)
+      await strip(text)
+    }
+    assert.ok(Date.now() - start < 3000, 'took ' + (Date.now() - start) + 'ms')
+  })
+
   it('finds the same rainbows as the old pattern', async function () {
     const pieces = ['-=', '-=', '-=(', '=-', '=-', '~[', '~[', ']~', ']~(', '(', ')', ')', 'red', 'red', ',', ':', '#', ' ', 'x', 'y', '\n', '\0', '-', '=', '~']
     let seed = 1
