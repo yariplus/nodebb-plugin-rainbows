@@ -840,7 +840,7 @@ async function canSeeDeleted (topic, uid) {
 
 // A topic without a title gets the first sentence of the post as its title. If
 // that ends in the middle of a rainbow, take out the marker it starts with.
-exports.cleanGeneratedTitle = async function (data) {
+exports.cleanNewTopic = async function (data) {
   const { topic, data: { content, sourceContent } = {} } = data
 
   if (topic && topic.generatedTitle && typeof topic.title === 'string') {
@@ -848,11 +848,24 @@ exports.cleanGeneratedTitle = async function (data) {
 
     if (title !== topic.title && title.trim()) {
       topic.title = title
-      topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
+      setSlug(topic, title)
     }
   }
 
+  return exports.cleanSlug(data)
+}
+
+// The topic's address has its title in it, so leave the options out of that.
+exports.cleanSlug = async function (data) {
+  const topic = data && data.topic
+
+  if (topic && typeof topic.title === 'string' && usesColors(topic.title)) setSlug(topic, stripText(topic.title))
+
   return data
+}
+
+function setSlug (topic, title) {
+  topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
 }
 
 function closeTitle (title, content) {
@@ -868,11 +881,24 @@ function closeTitle (title, content) {
     const at = title.indexOf(opener, end)
     if (at === -1) continue
 
+    const closed = title.slice(0, at) + title.slice(at + opener.length)
     const rest = start(title.slice(at + opener.length))
-    if (rest && start(content.slice(rainbow.contentStart)).startsWith(rest)) return title.slice(0, at) + title.slice(at + opener.length)
+
+    // The marker can be on a line of its own.
+    if (!rest) return closed.trim() ? closed.trim() : firstLine(content.slice(rainbow.contentStart, rainbow.contentEnd))
+    if (start(content.slice(rainbow.contentStart)).startsWith(rest)) return closed
   }
 
   return title
+}
+
+// The first line with something on it of a post, as a title.
+function firstLine (content) {
+  const text = unescape(content.replace(/<\/?(?:p|div|br|li|h[1-6])\b[^>]*>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, ''))
+  const line = text.split('\n').map(line => line.trim()).find(Boolean) || ''
+  const max = meta.config.maximumTitleLength
+
+  return line.length > max ? line.slice(0, max - 3) + '...' : line
 }
 
 // The dropdown with search results. The search page gets cleaned here too.
@@ -940,13 +966,16 @@ const coldLoadScript = '<script>(function(){' +
   'if(d.rainbowTitle)all(document,\'[component="topic/title"]\').forEach(function(e){e.innerHTML=d.rainbowTitle});' +
   'var r=all(document,\'[component="category/topic"]\');' +
   '(d.topics||[]).forEach(function(t){if(t&&t.rainbowTitle)r.forEach(function(e){' +
-  'if(e.getAttribute("data-tid")===String(t.tid))all(e,\'[component="topic/header"] a\').forEach(function(a){a.innerHTML=t.rainbowTitle})' +
+  'if(e.getAttribute("data-tid")===String(t.tid))all(e,\'[component="topic/header"] a,a[component="topic/header"]\').forEach(function(a){a.innerHTML=t.rainbowTitle})' +
   '})})})()</script>'
 
 exports.configGet = async function (data) {
   data.rainbows = {
     postsEnabled: enabled('postsEnabled'),
     postsModsOnly: enabled('postsModsOnly'),
+    // Moderators only: leave it to the post itself which categories they
+    // moderate.
+    postsAllowed: !enabled('postsModsOnly') || await isAnyMod(data.uid),
     tagsEnabled: enabled('tagsEnabled'),
     topicsEnabled: enabled('topicsEnabled'),
     topicsModsOnly: enabled('topicsModsOnly'),
@@ -1010,21 +1039,32 @@ exports.cleanFederatedNote = async function (data) {
 function maskCodeOf (html, text) {
   if (typeof html !== 'string' || !usesColors(text)) return text
 
+  // The text can have a line break in place of a space, so look for the code
+  // with all whitespace as one space. at is where each character of that is.
+  const at = []
+  const flat = text.replace(/\s+|\S/g, (part, index) => {
+    at.push(index)
+    return part.trim() || ' '
+  })
   const lines = new Set()
 
   htmlRanges(html).forEach(([start, end]) => {
     if (!codeTag(html, start)) return
 
     unescape(html.slice(start, end).replace(/<[^>]*>/g, '')).split('\n').forEach((line) => {
-      if (/-=|=-|~\[|\]~/.test(line)) lines.add(line.trim())
+      if (/-=|=-|~\[|\]~/.test(line)) lines.add(line.trim().replace(/\s+/g, ' '))
     })
   })
 
-  // The text can have a line break in place of a space.
-  return [...lines].reduce((masked, line) => {
-    const pattern = line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
-    return masked.replace(new RegExp(pattern, 'g'), code => '\u0001'.repeat(code.length))
-  }, text)
+  const code = new Uint8Array(text.length)
+
+  lines.forEach((line) => {
+    for (let i = flat.indexOf(line); i !== -1; i = flat.indexOf(line, i + line.length)) {
+      code.fill(1, at[i], at[i + line.length - 1] + 1)
+    }
+  })
+
+  return text.replace(/[^]/g, (character, i) => code[i] ? '\u0001' : character)
 }
 
 const ENTITIES = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&#x27;': "'", '&amp;': '&' }
@@ -1036,6 +1076,8 @@ function cleanResponses (req, res, next) {
   } else if (req.method === 'GET' && /\/api\/v3\//.test(req.path)) {
     // For the draft list, moving posts, merging topics and the edit history
     cleanJSON(res, (body) => { stripTitles(body.response, 0) })
+  } else if (/\/api\/(?:recent\/posts|topic\/teaser)(?:\/|$)/.test(req.path)) {
+    cleanJSON(res, (body) => { stripTitles(body, 0) })
   } else if (/\/topic\/[^/]+(?:\/[^/]*){0,2}$/.test(req.path)) {
     // The topic as other servers get it
     cleanJSON(res, (body) => { if (typeof body.name === 'string') body.name = stripText(body.name) })

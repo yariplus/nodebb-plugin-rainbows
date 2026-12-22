@@ -53,6 +53,7 @@ const stubs = {
     deleteObjectFields: async (key, fields) => fields.forEach((field) => { delete settingsStore[field] })
   },
   './src/meta': {
+    config: { maximumTitleLength: 50 },
     settings: {
       get: async plugin => (await require('../library').getSettings({ plugin, values: { ...settingsStore } })).values,
       set: async (plugin, values) => save(values)
