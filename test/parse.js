@@ -423,6 +423,12 @@ describe('cleaning titles', function () {
     }
   })
 
+  it('takes markers out of the title in emails about queued posts', async function () {
+    const email = await lib.cleanEmail({ template: 'notification', html: '<p>-=(red)Sale=-</p><p><code>i -= 1; x=-2</code></p>', plaintext: '-=(red)Sale=-\n\ni -= 1; x=-2', _raw: { notification: { type: 'post-queue' } } })
+    assert.strictEqual(email.html, '<p>Sale</p><p><code>i -= 1; x=-2</code></p>')
+    assert.strictEqual(email.plaintext, 'Sale\n\ni -= 1; x=-2')
+  })
+
   it('leaves code in the text version of emails alone', async function () {
     const { plaintext } = await lib.cleanEmail({ html: '<p>-=Hi=-</p><pre><code>if (a &lt; b) i -= 1;\nx=-1;</code></pre>', plaintext: '-=Hi=-\n\nif (a < b) i -= 1;\nx=-1;' })
     assert.strictEqual(plaintext, 'Hi\n\nif (a < b) i -= 1;\nx=-1;')
@@ -559,9 +565,10 @@ describe('topic titles', function () {
     assert.ok(!JSON.stringify(topic).includes('-='), JSON.stringify(topic))
 
     // NodeBB 4.13 escapes = in these.
-    const metaTags = [{ content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }]
+    const code = 'Type -=text=- for colours'
+    const metaTags = [{ name: 'title', content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }, { name: 'description', content: code }, { property: 'og:description', content: code }]
     await lib.parseController({ templateData: { tid: 1, title }, res: { locals: { metaTags } } })
-    assert.deepStrictEqual(metaTags, [{ content: 'A = b' }, { content: 1 }])
+    assert.deepStrictEqual(metaTags, [{ name: 'title', content: 'A = b' }, { content: 1 }, { name: 'description', content: code }, { property: 'og:description', content: code }])
 
     // One that already went through cleanTopics keeps its colours.
     const list = await page({ topics: [await clean({ tid: 1, title })] })

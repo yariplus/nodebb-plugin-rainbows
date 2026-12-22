@@ -1071,12 +1071,19 @@ const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=
 
 // These have several texts in them that are clean already, and a marker that's
 // code in one could pair up with one in the next.
-const CLEAN_EMAILS = ['notification', 'digest']
+function isCleanEmail (data) {
+  if (data.template === 'digest') return true
+  if (data.template !== 'notification') return false
+
+  // The one about a queued post also has the title, as it was typed.
+  const { notification } = data._raw || {}
+  return !notification || notification.type !== 'post-queue'
+}
 
 exports.cleanEmail = async function (data) {
   if (data) {
     if (typeof data.subject === 'string') data.subject = stripText(data.subject)
-    if (CLEAN_EMAILS.includes(data.template)) return data
+    if (isCleanEmail(data)) return data
 
     if (typeof data.html === 'string') data.html = remove(readEquals(data.html))
     if (typeof data.plaintext === 'string') data.plaintext = stripMarkers(data.plaintext, maskCodeOf(data.html, data.plaintext))
@@ -1279,11 +1286,12 @@ exports.parseController = async function (data) {
       })
     }
 
-    // og:title etc. from the topic controller
+    // The title tags. The description comes from the html of a post, so any
+    // markers left in it are code.
     const metaTags = data.res && data.res.locals && data.res.locals.metaTags
     if (Array.isArray(metaTags)) {
       metaTags.forEach((tag) => {
-        if (tag && typeof tag.content === 'string') tag.content = stripText(readEquals(tag.content))
+        if (tag && typeof tag.content === 'string' && !/description$/.test(tag.name || tag.property)) tag.content = stripText(readEquals(tag.content))
       })
     }
 
