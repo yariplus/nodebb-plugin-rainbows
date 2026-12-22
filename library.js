@@ -860,8 +860,8 @@ function closeTitle (title, content) {
   const end = last ? last.end : 0
 
   // The start of the text, to tell a rainbow from code like i -= 1. The title
-  // has no formatting.
-  const start = text => unescape(text.slice(0, 200)).replace(/<[^>]*>|[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
+  // has no formatting. Take the tags out first, so <3 isn't seen as one.
+  const start = text => unescape(text.slice(0, 200).replace(/<\/?[a-z][^>]*>/gi, '')).replace(/[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
 
   for (const rainbow of findRainbows(maskMarkdown(content))) {
     const opener = content.slice(rainbow.start, rainbow.contentStart)
