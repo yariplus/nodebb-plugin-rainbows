@@ -14,19 +14,13 @@
 
   const escapeHtml = text => $('<div>').text(text).html()
 
-  // A rough version of what the server does (see findRainbows in library.js),
-  // for text that's only in the browser.
-  const RAINBOW = /-=(\([^()]*\))?([^]+?)=-|~\[([^]+?)\]~(\([^()]*\))?/g
+  // The code that reads rainbows on the server too, from lib/markers.js.
+  let markers = null
+  const loadMarkers = new Promise(function (resolve, reject) {
+    require(['rainbows-markers'], resolve, reject)
+  }).then(function (loaded) { markers = loaded })
 
-  // Brackets with something else than options in them are part of the text.
-  const isOptions = brackets => brackets.slice(1, -1).replace(/ /g, '').split(',').every(option =>
-    option === '' || option === 'mirror' || /^(?:range|length|theme|bg|bgcolor):/.test(option) || CSS.supports('color', option))
-
-  const readBrackets = brackets => brackets && !isOptions(brackets) ? brackets : ''
-
-  // Take the markers and options out of the rainbows in text.
-  const plainText = text => String(text).replace(RAINBOW, (match, before, dash, tilde, after) =>
-    dash === undefined ? tilde + readBrackets(after) : readBrackets(before) + dash)
+  const plainText = text => markers ? markers.stripText(text) : text
 
   // Composer button + dialog
   if (settings.postsEnabled) {
@@ -55,7 +49,9 @@
     }
 
     require(['translator'], function (translator) {
-      translator.translate('[[rainbows:example-text]]').then(function (example) {
+      loadMarkers.then(function () {
+        return translator.translate('[[rainbows:example-text]]')
+      }).then(function (example) {
         return buildDialog(translator, example, textarea, selectionStart, selectionEnd)
       }).catch(failed)
     }, failed)
@@ -74,22 +70,18 @@
       end = start
     }
 
-    // If it's in a rainbow, change all of that one.
-    for (const match of value.matchAll(RAINBOW)) {
-      const from = match.index
-      const to = from + match[0].length
-      const content = match[2] === undefined ? match[3] : match[2]
-      const inside = start === end ? from < start && to > end : from <= start && to >= end
+    const masked = markers.maskMarkdown(value)
 
-      // Skip code like i -= 1
-      if (inside && content === content.trim()) {
-        start = from
-        end = to
-        break
+    // Rainbows can't be inside each other, so if it's in one, or has a part of
+    // one in it, change all of that one.
+    markers.findRainbows(masked).forEach(function (rainbow) {
+      if (rainbow.start < end && rainbow.end > start) {
+        start = Math.min(start, rainbow.start)
+        end = Math.max(end, rainbow.end)
       }
-    }
+    })
 
-    return { start, end, text: plainText(value.slice(start, end)) }
+    return { start, end, text: markers.stripMarkers(value.slice(start, end), masked.slice(start, end)) }
   }
 
   function buildDialog (translator, example, textarea, selectionStart, selectionEnd) {

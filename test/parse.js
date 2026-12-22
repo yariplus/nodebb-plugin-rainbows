@@ -4,6 +4,8 @@ const assert = require('assert')
 const { alice, bob, forum, plugins, settingsStore, save } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
 const lib = require('../library')
+const markers = require('../lib/markers')
+const RainbowVis = require('../lib/rainbowvis')
 
 // Render like a post: markdown with NodeBB's defaults, then rainbows.
 const render = async text => lib.parseRaw(markdown.render(text))
@@ -128,6 +130,11 @@ describe('parse', function () {
       ['-=(2024) Summer=-', '(2024) Summer'],
       ['-=(Welcome)=-', '(Welcome)'],
       ['-=(red,oops)hi=-', '(red,oops)hi'],
+      ['-=(#1234) Login=-', '(#1234) Login'],
+      ['-=(Menu) Pizza=-', '(Menu) Pizza'],
+      ['-=(100000) members=-', '(100000) members'],
+      ['-=(length: 2h) Movie=-', '(length: 2h) Movie'],
+      ['-=(Note: hi) all=-', '(Note: hi) all'],
       ['~[hi]~(there)', 'hi(there)'],
       ['~[hi]~ (red)', 'hi (red)']
     ]) {
@@ -136,8 +143,24 @@ describe('parse', function () {
       assert.strictEqual((await lib.cleanFederatedNote({ object: { name: text } })).object.name, expected)
     }
 
-    for (const options of ['red', 'RED, #f00', '#ff0000,ff0000', 'mirror', 'range:3,bg:blue', 'length:2', 'theme:none', ' ', 'rebeccapurple']) {
+    for (const options of ['red', 'RED, #f00', '#ff0000,ff0000', 'mirror', 'range:3,bg:blue', 'length:2', 'theme:none', ' ', 'rebeccapurple', 'Range:2,BG:Red', 'red,speed:2', '#ff0000,000000']) {
       assert.strictEqual(spaced(await lib.parseRaw('-=(' + options + ')hi=- ~[hi]~(' + options + ')')), 'hi hi', options)
+    }
+  })
+
+  it('reads option names in any case', async function () {
+    const html = await lib.parseRaw('-=(Red,Blue,Range:2,Mirror,BG:white)abcd=-')
+    assert.strictEqual(html, await lib.parseRaw('-=(red,blue,range:2,mirror,bg:white)abcd=-'))
+    assert.ok(html.includes('background-color:white'))
+  })
+
+  it('has the same colour names as RainbowVis', function () {
+    const names = require('fs').readFileSync(require.resolve('../lib/rainbowvis'), 'utf8').match(/\w+(?=: "[\dA-F]{6}")/g)
+    assert.ok(names.length > 100)
+    for (const name of names) assert.ok(markers.isRainbowColour(name), name)
+    for (const name of ['menu', 'mark', 'inherit', 'transparent', '#1234', 'constructor']) {
+      assert.ok(!markers.isRainbowColour(name), name)
+      assert.throws(() => new RainbowVis().setSpectrum(name, name))
     }
   })
 
@@ -286,6 +309,11 @@ describe('cleaning titles', function () {
       assert.strictEqual(await clean(text + '\n\n-=b=-'), text + '\n\nb')
     }
     assert.strictEqual(await clean('-=https://e.com/a=- ~[https://e.com/b]~(red), -=x\n    y=-'), 'https://e.com/a https://e.com/b, x\n    y')
+    assert.strictEqual(await clean('(https://e.com)-=(red)wow=- https://e.com-=(red)a=- https://e.com/a_(b)-=c'), '(https://e.com)wow https://e.coma https://e.com/a_(b)-=c')
+
+    // Text in lists is indented as well, and code in them even more.
+    assert.strictEqual(await clean('1. One\n\n    -=(red)a=-\n\n- x\n\n    - -=(red)b=-\n\n          -=code=-'), '1. One\n\n    a\n\n- x\n\n    - b\n\n          -=code=-')
+    assert.strictEqual(await clean('- x\n\nend\n\n    -=code=-'), '- x\n\nend\n\n    -=code=-')
     assert.strictEqual((await lib.cleanFederatedNote({ object: { source: null } })).object.source, null)
   })
 
@@ -308,6 +336,9 @@ describe('cleaning titles', function () {
   it('leaves code in the text version of emails alone', async function () {
     const { plaintext } = await lib.cleanEmail({ html: '<p>-=Hi=-</p><pre><code>if (a &lt; b) i -= 1;\nx=-1;</code></pre>', plaintext: '-=Hi=-\n\nif (a < b) i -= 1;\nx=-1;' })
     assert.strictEqual(plaintext, 'Hi\n\nif (a < b) i -= 1;\nx=-1;')
+
+    const wrapped = await lib.cleanEmail({ html: '<p><code>a -= 1; b =- 2</code></p>', plaintext: 'a -=\n1; b =- 2' })
+    assert.strictEqual(wrapped.plaintext, 'a -=\n1; b =- 2')
   })
 
   it('takes the markers out of posts in notifications', async function () {
@@ -420,13 +451,25 @@ describe('topic titles', function () {
   })
 
   it('cleans titles that end in the middle of a rainbow', async function () {
-    const create = async (title, content = '-=long=-') => (await lib.cleanGeneratedTitle({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
+    const create = async (title, content) => (await lib.cleanGeneratedTitle({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
 
-    assert.deepStrictEqual(await create('-=(red,blue)Good morning.'), { tid: 5, title: 'Good morning.', slug: '5/good-morning', generatedTitle: 1 })
-    assert.strictEqual((await create('-=a=- ~[b')).title, '-=a=- b')
-    assert.strictEqual((await create('-=(Solved) b')).title, '(Solved) b')
-    for (const title of ['-=a=- b', 'plain', '-=']) assert.strictEqual((await create(title)).slug, '5/old')
-    assert.strictEqual((await create('i -= 1 is code', 'i -= 1 is code. Really.')).title, 'i -= 1 is code')
+    assert.deepStrictEqual(
+      await create('-=(red,blue)Good morning.', '-=(red,blue)Good **morning**. I made this=-'),
+      { tid: 5, title: 'Good morning.', slug: '5/good-morning', generatedTitle: 1 }
+    )
+    assert.strictEqual((await create('-=a=- ~[b.', '-=a=- ~[b. c]~')).title, '-=a=- b.')
+    assert.strictEqual((await create('-=(Solved) b.', '-=(Solved) b. c=-')).title, '(Solved) b.')
+    assert.strictEqual((await create('Long -=title th...', 'Long -=title that goes on=-')).title, 'Long title th...')
+
+    for (const [title, content] of [
+      ['-=a=- b', '-=a=- b'],
+      ['plain', '-=a=-'],
+      ['Use `i -= 1` to count down.', 'Use `i -= 1` to count down. Then -=(red)good luck=-!'],
+      ['Read x~[0] first.', 'Read x~[0] first. -=(red)Good luck=-!'],
+      ['i -= 1 is code', 'i -= 1 is code. Really.']
+    ]) {
+      assert.deepStrictEqual(await create(title, content), { tid: 5, title, slug: '5/old', generatedTitle: 1 })
+    }
 
     const typed = { topic: { title: '-=typed' }, data: { content: '-=a=-' } }
     assert.strictEqual((await lib.cleanGeneratedTitle(typed)).topic.title, '-=typed')
@@ -449,7 +492,7 @@ describe('topic titles', function () {
     assert.strictEqual(send('/api/v3/topics/1', { response: { tid: 1, title } }).response.title, 'A & B <ok>')
     assert.strictEqual(send('/forum/api/v3/posts/1/diffs/2', { response: { pid: 1, topic: { title } } }).response.topic.title, 'A & B <ok>')
     assert.strictEqual(send('/api/v3/topics', { response: { tid: 1, title } }, 'POST').response.title, title)
-    assert.strictEqual(send('/topic/1', { name: title }).name, 'A & B <ok>')
+    for (const path of ['/topic/1', '/topic/1/', '/topic/1/a-b', '/forum/topic/1/a-b/2']) assert.strictEqual(send(path, { name: title }).name, 'A & B <ok>')
     assert.strictEqual(send('/user/bob', { name: title }).name, title)
     assert.strictEqual(send('/api/v3/ping', null), null)
   })

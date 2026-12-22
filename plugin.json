@@ -37,6 +37,7 @@
 		"public/js/client.js"
 	],
 	"modules": {
+		"rainbows-markers.js": "lib/markers.js",
 		"../admin/plugins/rainbows.js": "public/js/admin.js"
 	},
 	"templates": "./public/templates",
