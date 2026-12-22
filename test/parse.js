@@ -206,7 +206,7 @@ describe('posts', function () {
   })
 
   it('sends new posts to readers with their colours', async function () {
-    forum.saved = { 11: { content: '-=hi=-' }, 12: { content: 'hi' }, 13: { content: 'hi', sourceContent: '-=hey=-' } }
+    forum.saved = { 11: { content: '-=hi=-' }, 12: { content: '<b>hi</b>' }, 13: { content: 'hi', sourceContent: '-=hey=-' } }
 
     // NodeBB gives each reader a copy of the post.
     const send = async (pid, content) => {
@@ -217,7 +217,7 @@ describe('posts', function () {
 
     for (const content of ['hi', '-=hi=-']) assert.strictEqual(plain(await send(11, content)), '<span class="rainbowified">hi</span>')
     assert.strictEqual(plain(await send(13, 'hey')), '<span class="rainbowified">hey</span>')
-    assert.strictEqual(await send(12, '<b>hi</b>'), '<b>hi</b>')
+    assert.strictEqual(await send(12, 'hi'), '<b>hi</b>')
     assert.ok(await lib.keepNewPost({}))
   })
 

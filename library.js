@@ -786,7 +786,9 @@ exports.parsePost = async function (data) {
 // on its way to the people reading the topic, and it's the same object, so they
 // got it without colours, or even with the markers. keepNewPost runs before
 // it's copied for each reader, and puts the html they should get next to it.
-// It can't change the content itself, or other servers would get that.
+// It can't change the content itself, or other servers would get that. Posts
+// without rainbows need this too, since looking them up here takes time in
+// which NodeBB changes them.
 const NEW_POST = Symbol('rainbows')
 
 exports.keepNewPost = async function (data) {
@@ -794,15 +796,13 @@ exports.keepNewPost = async function (data) {
   if (!pid || topics.getNewPostDataForUser) return data
 
   const saved = await posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
-  if (saved && usesColors(saved.sourceContent || saved.content)) {
-    data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
-  }
+  if (saved) data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
 
   return data
 }
 
 exports.restoreNewPost = async function (data) {
-  if (data && data.post && data.post[NEW_POST]) data.post.content = data.post[NEW_POST]
+  if (data && data.post && data.post[NEW_POST] !== undefined) data.post.content = data.post[NEW_POST]
 
   return data
 }
