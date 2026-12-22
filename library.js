@@ -941,11 +941,19 @@ function setSlug (topic, title) {
   topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
 }
 
-// The dropdown with search results. The search page gets cleaned here too.
+// The dropdown with search results. The search page gets cleaned here too. To
+// highlight what was searched for, NodeBB takes every element in a post out and
+// puts them back one by one. With one for each letter that took seconds, and it
+// didn't find any words.
 exports.cleanSearch = async function (data) {
   const found = data && data.result && data.result.posts
 
-  if (Array.isArray(found)) found.forEach((post) => { if (post && post.topic) stripTitle(post.topic) })
+  if (Array.isArray(found)) {
+    found.forEach((post) => {
+      if (post && post.topic) stripTitle(post.topic)
+      if (post && typeof post.content === 'string') post.content = uncolour(post.content)
+    })
+  }
 
   return data
 }

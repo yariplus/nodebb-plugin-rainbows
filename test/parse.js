@@ -694,6 +694,14 @@ describe('topic titles', function () {
     assert.strictEqual(result.posts[0].topic.title, 'A & B <ok>')
     await lib.cleanSearch({ result: {} })
   })
+
+  it('leaves posts in search results without colours, since NodeBB highlights words there', async function () {
+    const search = async content => (await lib.cleanSearch({ result: { posts: [{ content: await lib.parseRaw(content) }] } })).result.posts[0].content
+
+    assert.strictEqual(await search('<p>-=(red,blue)big <b>sale</b> &amp; more=- today <code>-=a=-</code> ~[now]~(red,bg:black)</p>'), '<p>big <b>sale</b> &amp; more today <code>-=a=-</code> now</p>')
+    const long = 'word '.repeat(6000)
+    assert.strictEqual(await search('-=' + long + '=-'), long)
+  })
 })
 
 describe('composer preview', function () {
