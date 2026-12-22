@@ -89,7 +89,9 @@ const stubs = {
     topics: { filterTids: async (privilege, tids) => tids }
   },
   './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
-  validator: require('validator')
+  validator: require('validator'),
+  sbd: require('sbd'),
+  pretty: require('pretty')
 }
 
 // Mocha can load tests as ES modules, which leaves no require.main to hang

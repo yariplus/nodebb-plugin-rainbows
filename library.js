@@ -18,7 +18,7 @@ const slugify = NodeBB('./src/slugify')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
-const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown, maskMarkdown } = require('./lib/markers.js')
+const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
 
 // name -> theme options, as saved
 let themes = Object.create(null)
@@ -263,7 +263,8 @@ async function isAnyMod (uid) {
 // Posts are cached with or without their colours. When only moderators may
 // use them, that has to be redone once somebody becomes or stops being one,
 // or a post gets another author or goes to a category with other moderators.
-const MOD_GROUP = /^(?:administrators|Global Moderators|cid:.+:privileges:(?:groups:)?moderate)$/
+// NodeBB 4.17 renamed the global moderators.
+const MOD_GROUP = /^(?:administrators|Global Moderators|global-moderators|cid:.+:privileges:(?:groups:)?moderate)$/
 
 exports.onGroupChange = async function (data) {
   if (!enabled('postsEnabled') || !enabled('postsModsOnly')) return
@@ -863,22 +864,47 @@ async function canSeeDeleted (topic, uid) {
   return topic.isOwner || (await privileges.categories.get(topic.cid, uid)).view_deleted
 }
 
-// A topic without a title gets the first sentence of the post as its title. If
-// that ends in the middle of a rainbow, take out the marker it starts with.
+// A topic without a title gets the first sentence of the post as its title. That
+// can have half a rainbow in it, or only the options of one. Then use what the
+// title would be without the markers.
 exports.cleanNewTopic = async function (data) {
   const { topic, data: { content, sourceContent } = {} } = data
+  const post = String(content || sourceContent || '')
 
-  if (topic && topic.generatedTitle && typeof topic.title === 'string') {
-    const title = closeTitle(topic.title, String(sourceContent || content || ''))
+  if (topic && topic.generatedTitle && usesColors(post)) {
+    const title = plainTitle(topic.title, post)
+    const max = meta.config.maximumTitleLength
 
-    if (title !== topic.title && title.trim()) {
-      topic.title = title
-      setSlug(topic, title)
+    if (title && title !== stripText(topic.title)) {
+      topic.title = title.length > max ? title.slice(0, max - 3) + '...' : title
+      setSlug(topic, topic.title)
     }
   }
 
   return exports.cleanSlug(data)
 }
+
+// The title NodeBB would make from the post without any markers, or null if it
+// didn't make the title from the post. It can be a content warning too.
+function plainTitle (title, post) {
+  if (title === firstSentence(post)) return firstSentence(stripMarkdown(post)).trim()
+  if (title === firstSentence(tidy(post))) return firstSentence(tidy(remove(post))).trim()
+
+  return null
+}
+
+// These do the same as NodeBB: see src/topics/create.js, and for posts from
+// other servers src/activitypub/notes.js.
+function firstSentence (text) {
+  try {
+    return NodeBB('sbd').sentences(text, { sanitize: true, newline_boundaries: true })[0] || ''
+  } catch (err) {
+    // It can't handle some texts without words.
+    return ''
+  }
+}
+
+const tidy = html => NodeBB('pretty')(html).split('\n').filter(line => !line.startsWith('<p class="quote-inline"')).join('\n')
 
 // The topic's address has its title in it, so leave the options out of that.
 exports.cleanSlug = async function (data) {
@@ -891,43 +917,6 @@ exports.cleanSlug = async function (data) {
 
 function setSlug (topic, title) {
   topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
-}
-
-function closeTitle (title, content) {
-  const last = findRainbows(title).pop()
-  const end = last ? last.end : 0
-
-  // The start of the text, to tell a rainbow from code like i -= 1. The title
-  // has no formatting. Take the tags out first, so <3 isn't seen as one.
-  const start = text => unescape(text.slice(0, 200).replace(/<\/?[a-z][^>]*>/gi, '')).replace(/[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
-
-  for (const rainbow of findRainbows(maskMarkdown(content))) {
-    let opener = content.slice(rainbow.start, rainbow.contentStart)
-    // NodeBB splits the text at four or more signs in a row, so of **-=(red)
-    // only the options are left.
-    if (opener.length > 2 && title.startsWith(opener.slice(2))) opener = opener.slice(2)
-
-    const at = title.indexOf(opener, end)
-    if (at === -1) continue
-
-    const closed = title.slice(0, at) + title.slice(at + opener.length)
-    const rest = start(title.slice(at + opener.length))
-
-    // The marker can be on a line of its own.
-    if (!rest) return closed.trim() ? closed.trim() : firstLine(content.slice(rainbow.contentStart, rainbow.contentEnd))
-    if (start(content.slice(rainbow.contentStart)).startsWith(rest)) return closed
-  }
-
-  return title
-}
-
-// The first line with something on it of a post, as a title.
-function firstLine (content) {
-  const text = unescape(content.replace(/<\/?(?:p|div|br|li|h[1-6])\b[^>]*>/gi, '\n').replace(/<\/?[a-z][^>]*>/gi, ''))
-  const line = text.split('\n').map(line => line.trim()).find(Boolean) || ''
-  const max = meta.config.maximumTitleLength
-
-  return line.length > max ? line.slice(0, max - 3) + '...' : line
 }
 
 // The dropdown with search results. The search page gets cleaned here too.

@@ -3,6 +3,8 @@
 const assert = require('assert')
 const { alice, bob, forum, plugins, settingsStore, save } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
+const sbd = require('sbd')
+const pretty = require('pretty')
 const lib = require('../library')
 const markers = require('../lib/markers')
 const RainbowVis = require('../lib/rainbowvis')
@@ -41,6 +43,7 @@ describe('parse', function () {
     }
     assert.strictEqual(plain(await render('~[-=-=- Rules -=-=-]~(red)')), '<p><span class="rainbowified">-=-=- Rules -=-=-</span></p>\n')
     assert.strictEqual(plain(await render('-=(red)a -=-=- b=-')), '<p><span class="rainbowified">a -=-=- b</span></p>\n')
+    assert.strictEqual(plain(await render('-=-----=-')), '<p><span class="rainbowified">-----</span></p>\n')
     assert.strictEqual(plain(await render('---== a ==---')), '<p>--<span class="rainbowified">= a =</span>--</p>\n')
     assert.strictEqual(plain(await render('-=a=--=b=- -==[c]==-')), '<p><span class="rainbowified">a</span><span class="rainbowified">b</span> <span class="rainbowified">=[c]=</span></p>\n')
   })
@@ -240,7 +243,7 @@ describe('posts', function () {
       return forum.resets > before
     }
 
-    for (const groupNames of [['administrators'], ['Global Moderators'], ['cid:1:privileges:moderate'], ['cid:1:privileges:groups:moderate'], ['others', 'helpers']]) {
+    for (const groupNames of [['administrators'], ['Global Moderators'], ['global-moderators'], ['cid:1:privileges:moderate'], ['cid:1:privileges:groups:moderate'], ['others', 'helpers']]) {
       assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), true, groupNames.join())
     }
     assert.strictEqual(await clears(() => lib.onGroupChange({ groupName: 'helpers', uid: bob })), true)
@@ -502,48 +505,53 @@ describe('topic titles', function () {
     assert.strictEqual((await lib.cleanComposer({ title, isMain: true })).title, title)
   })
 
-  it('cleans titles that end in the middle of a rainbow', async function () {
-    const create = async (title, content) => (await lib.cleanNewTopic({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
+  it('cleans titles that NodeBB makes from a post', async function () {
+    // What NodeBB does, here and in posts from other servers
+    const sentence = text => sbd.sentences(text, { sanitize: true, newline_boundaries: true })[0]
+    const clean = async (title, content) => (await lib.cleanNewTopic({ topic: { tid: 5, title, slug: '5/old', generatedTitle: 1 }, data: { content } })).topic
 
     assert.deepStrictEqual(
-      await create('-=(red,blue)Good morning.', '-=(red,blue)Good **morning**. I made this=-'),
+      await clean('-=(red,blue)Good morning.', '-=(red,blue)Good morning. I made this=-'),
       { tid: 5, title: 'Good morning.', slug: '5/good-morning', generatedTitle: 1 }
     )
-    assert.strictEqual((await create('-=a=- ~[b.', '-=a=- ~[b. c]~')).title, '-=a=- b.')
-    assert.strictEqual((await create('-=(Solved) b.', '-=(Solved) b. c=-')).title, '(Solved) b.')
-    assert.strictEqual((await create("-=(red)Don't panic.", '<p>-=(red)Don&#39;t panic. We are here=-</p>')).title, "Don't panic.")
-    for (const content of ['-=(red)I <3 you all. Thanks=-\n\n> quote', '<p>-=(red)I &lt;3 you <b>all</b>. Thanks=-</p>']) {
-      assert.strictEqual((await create('-=(red)I &lt;3 you all.', content)).title, 'I &lt;3 you all.')
-    }
-    assert.strictEqual((await create('Long -=title th...', 'Long -=title that goes on=-')).title, 'Long title th...')
 
-    for (const [title, content] of [
-      ['plain', '-=a=-'],
-      ['Use `i -= 1` to count down.', 'Use `i -= 1` to count down. Then -=(red)good luck=-!'],
-      ['Read x~[0] first.', 'Read x~[0] first. -=(red)Good luck=-!'],
-      ['i -= 1 is code', 'i -= 1 is code. Really.']
+    for (const [content, title] of [
+      // Whole rainbows keep their colours.
+      ['-=(red)Hello=- you. More', '-=(red)Hello=- you.'],
+      ['-=a=- ~[good. More]~', 'a good.'],
+      ['-=(Solved) It works. More=-', '(Solved) It works.'],
+      ['~[Good day. All]~(red)', 'Good day.'],
+      ['-=(red)I <3 you all. Thanks=-\n\n> quote', 'I &lt;3 you all.'],
+      // With the marker on a line of its own
+      ['-=(red)\n\nWelcome to my shop\nWe sell things=-', 'Welcome to my shop'],
+      ['~[\n' + 'a'.repeat(60) + ']~', 'a'.repeat(47) + '...'],
+      ['News: -=\nWe moved=-', 'News:'],
+      // NodeBB splits the text at four or more signs in a row, like **-=.
+      ['**-=(red)Big sale=- this weekend**', '**Big sale this weekend**'],
+      ['**-=(red)Big sale=-, -=(blue)now=-!**', '**Big sale, now!**'],
+      ['-=a=--=b=- c', 'ab c'],
+      ['---===---\n-=Hi=-', '-=Hi=-'],
+      // Nothing to clean
+      ['plain. -=a=-', 'plain.'],
+      ['(red) Hi -=(red)all=-', '(red) Hi -=(red)all=-'],
+      ['Use `i -= 1` to count down. Then -=(red)good luck=-!', 'Use `i -= 1` to count down.'],
+      ['Read x~[0] first. -=(red)Good luck=-!', 'Read x~[0] first.']
     ]) {
-      assert.deepStrictEqual(await create(title, content), { tid: 5, title, slug: '5/old', generatedTitle: 1 })
+      assert.strictEqual((await clean(sentence(content), content)).title, title, content)
     }
 
-    assert.strictEqual((await create('~[Hi.', '~[Hi. All]~(red)')).title, 'Hi.')
+    for (const [content, title] of [
+      ['<p>-=(red)Don&#39;t panic. We are here=-</p>', "Don't panic."],
+      ['<p>~[</p><p>I &lt;3 <b>you</b></p><p>all]~</p>', 'I &lt;3 you'],
+      ['<p>Use <code>i -= 1</code> to count down. -=Hi=-</p>', 'Use i -= 1 to count down.']
+    ]) {
+      assert.strictEqual((await clean(sentence(pretty(content)), content)).title, title, content)
+    }
 
-    // NodeBB drops the **-= here.
-    assert.strictEqual((await create('(red,blue)Hi all', '**-=(red,blue)Hi all=-** welcome')).title, 'Hi all')
-    assert.strictEqual((await create('(red)Hi.', '**-=(red)Hi. All=-**')).title, 'Hi.')
-    assert.strictEqual((await create('(red) Hi', '(red) Hi -=(red)all=-')).title, '(red) Hi')
-
-    // With the marker on a line of its own
-    assert.deepStrictEqual(
-      await create('-=(red)', '-=(red)\n\nWelcome to **my** shop\nWe sell things=-'),
-      { tid: 5, title: 'Welcome to **my** shop', slug: '5/welcome-to-my-shop', generatedTitle: 1 }
-    )
-    assert.strictEqual((await create('~[', '<p>~[</p><p>I &lt;3 <b>you</b></p><p>all]~</p>')).title, 'I <3 you')
-    assert.strictEqual((await create('~[', '~[\n' + 'a'.repeat(60) + ']~')).title, 'a'.repeat(47) + '...')
-    assert.strictEqual((await create('News: -=', 'News: -=\nWe moved=-')).title, 'News:')
-    assert.strictEqual((await create('-=', '-=\n=-')).title, '-=')
-
-    const typed = { topic: { title: '-=typed' }, data: { content: '-=a=-' } }
+    // A content warning
+    assert.strictEqual((await clean('Spiders', '<p>-=(red)Look. A spider=-</p>')).title, 'Spiders')
+    // A title somebody typed
+    const typed = { topic: { title: '-=typed' }, data: { content: '-=typed' } }
     assert.strictEqual((await lib.cleanNewTopic(typed)).topic.title, '-=typed')
   })
 
