@@ -34,6 +34,8 @@ const forum = {
   posts: {},
   // pid -> what's in the database, with markdown: true if that's markdown
   saved: {},
+  // mid -> text of a chat message
+  messages: {},
   // pid -> html in the post cache
   cached: {},
   // cid -> groups that moderate it
@@ -69,7 +71,11 @@ const stubs = {
   './src/routes/helpers': { setupAdminPageRoute () {} },
   './src/socket.io/plugins': {},
   './src/posts/cache': { reset () { forum.resets++ } },
-  './src/plugins': { loadedHooks: {} },
+  './src/plugins': {
+    loadedHooks: {},
+    hooks: { fire: async (hook, text) => require('../library').parseRaw(markdown.render(text)) }
+  },
+  './src/messaging': { getMessageField: async mid => forum.messages[mid] },
   './src/user': {
     isAdminOrGlobalMod: async () => false,
     isModerator: async (uid, cid) => uid === alice && String(cid) === '1',

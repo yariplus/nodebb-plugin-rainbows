@@ -8,6 +8,7 @@ const user = NodeBB('./src/user')
 const topics = NodeBB('./src/topics')
 const posts = NodeBB('./src/posts')
 const groups = NodeBB('./src/groups')
+const messaging = NodeBB('./src/messaging')
 const privileges = NodeBB('./src/privileges')
 const plugins = NodeBB('./src/plugins')
 const postCache = NodeBB('./src/posts/cache')
@@ -49,6 +50,10 @@ let settings = {}
 
 // Max topics per colorTopics socket call.
 const MAX_TOPICS = 100
+
+// Max length of the html of a chat message in a notification about a flag, as
+// in NodeBB.
+const MAX_FLAGGED = 500
 
 // Max length of text the composer dialog can preview.
 const MAX_PREVIEW = 2000
@@ -1035,10 +1040,26 @@ exports.cleanNotification = async function (data) {
       if (typeof notification[key] === 'string') notification[key] = stripText(notification[key])
     })
 
-    if (typeof notification.bodyLong === 'string') notification.bodyLong = await cleanBody(notification.bodyLong, notification.pid)
+    if (typeof notification.bodyLong === 'string') {
+      if (notification.type === 'new-message-flag') notification.bodyLong = await flaggedMessage(notification)
+      notification.bodyLong = await cleanBody(notification.bodyLong, notification.pid)
+    }
   }
 
   return data
+}
+
+// NodeBB cuts off the html of a flagged chat message at 500 characters. With
+// colours that's only about 12 letters, so do that again without them.
+async function flaggedMessage ({ nid, bodyLong }) {
+  if (bodyLong.length < MAX_FLAGGED) return bodyLong
+
+  // flag:message:<mid>:<uid>
+  const content = await messaging.getMessageField(String(nid).split(':')[2], 'content')
+  if (!usesColors(content)) return bodyLong
+
+  const html = uncolour(await plugins.hooks.fire('filter:parse.raw', String(content)))
+  return html.length > MAX_FLAGGED ? html.slice(0, MAX_FLAGGED - 3) + '...' : html
 }
 
 // The text of a notification. While NodeBB makes a post ready for other

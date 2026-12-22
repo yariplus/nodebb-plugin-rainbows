@@ -271,6 +271,21 @@ describe('posts', function () {
     }
   }))
 
+  it('does not cut off flagged chat messages after a few letters', async function () {
+    // NodeBB does this with the html.
+    const notify = async (message) => {
+      forum.messages[7] = message
+      const html = await lib.parseRaw(message)
+      const bodyLong = html.length > 500 ? html.slice(0, 497) + '...' : html
+      return (await lib.cleanNotification({ data: { type: 'new-message-flag', nid: 'flag:message:7:2', bodyLong } })).data.bodyLong
+    }
+
+    assert.strictEqual(await notify('-=You are a terrible person and I will find you=- **now**'), '<p>You are a terrible person and I will find you <strong>now</strong></p>\n')
+    assert.strictEqual(await notify('-=Hi=-'), await lib.parseRaw('-=Hi=-'))
+    assert.strictEqual(await notify('-=(red,blue)' + 'word '.repeat(200) + '=-'), ('<p>' + 'word '.repeat(200)).slice(0, 497) + '...')
+    assert.strictEqual(await notify('word '.repeat(200)), 'word '.repeat(200).slice(0, 497) + '...')
+  })
+
   it('keeps the post cache when everybody may use colours', async function () {
     const before = forum.resets
     await lib.onGroupChange({ groupNames: ['administrators'], uid: bob })
