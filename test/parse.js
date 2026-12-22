@@ -319,9 +319,21 @@ describe('cleaning titles', function () {
     }
     assert.strictEqual(await clean('~~~\r\n-=a=-\r\n~~~\r\n-=b=-'), '~~~\r\n-=a=-\r\n~~~\r\nb')
 
+    // A block can start on the line of a list item, and backticks only make
+    // code within a paragraph.
+    assert.strictEqual(await clean('1. ```\n   -=code=-\n   ```\n2. -=(red)Hi=-'), '1. ```\n   -=code=-\n   ```\n2. Hi')
+    assert.strictEqual(await clean('&#96;&#96;&#96;\n-=code=-\n\n-=code=-\n&#96;&#96;&#96;\n-=(red)Hi=-'), '&#96;&#96;&#96;\n-=code=-\n\n-=code=-\n&#96;&#96;&#96;\nHi')
+    for (const between of ['\n\n', '\r\n \r\n', '\n- ', '\n# ', '\n> ', '\n~~~\nx\n~~~\n']) {
+      assert.strictEqual(await clean('don`t -=(red)a=-' + between + 'I can`t'), 'don`t a' + between + 'I can`t')
+    }
+    assert.strictEqual(await clean('# don`t -=(red)a=-\nI can`t'), '# don`t a\nI can`t')
+    assert.strictEqual(await clean('`-=a\n-1=-` -=b=-'), '`-=a\n-1=-` b')
+
     // Text in lists is indented as well, and code in them even more.
     assert.strictEqual(await clean('1. One\n\n    -=(red)a=-\n\n- x\n\n    - -=(red)b=-\n\n          -=code=-'), '1. One\n\n    a\n\n- x\n\n    - b\n\n          -=code=-')
-    assert.strictEqual(await clean('- x\n\nend\n\n    -=code=-'), '- x\n\nend\n\n    -=code=-')
+    for (const end of ['\n\nend', '\n> end', '\n# end', '\n```\nend\n```']) {
+      assert.strictEqual(await clean('- x' + end + '\n\n    -=code=-'), '- x' + end + '\n\n    -=code=-')
+    }
     assert.strictEqual((await lib.cleanFederatedNote({ object: { source: null } })).object.source, null)
   })
 
@@ -468,6 +480,9 @@ describe('topic titles', function () {
     assert.strictEqual((await create('-=a=- ~[b.', '-=a=- ~[b. c]~')).title, '-=a=- b.')
     assert.strictEqual((await create('-=(Solved) b.', '-=(Solved) b. c=-')).title, '(Solved) b.')
     assert.strictEqual((await create("-=(red)Don't panic.", '<p>-=(red)Don&#39;t panic. We are here=-</p>')).title, "Don't panic.")
+    for (const content of ['-=(red)I <3 you all. Thanks=-\n\n> quote', '<p>-=(red)I &lt;3 you <b>all</b>. Thanks=-</p>']) {
+      assert.strictEqual((await create('-=(red)I &lt;3 you all.', content)).title, 'I &lt;3 you all.')
+    }
     assert.strictEqual((await create('Long -=title th...', 'Long -=title that goes on=-')).title, 'Long title th...')
 
     for (const [title, content] of [
@@ -613,7 +628,7 @@ describe('hardening', function () {
 
   it('takes linear time on markdown', async function () {
     const start = Date.now()
-    for (const text of ['~'.repeat(200000) + '\u2028x', '`'.repeat(200000) + '\rx', 'https://a/('.repeat(20000), '    -=a\n\n'.repeat(20000)]) markers.stripMarkdown(text)
+    for (const text of ['~'.repeat(200000) + '\u2028x', '`'.repeat(200000) + '\rx', 'https://a/('.repeat(20000), '    -=a\n\n'.repeat(20000), '- '.repeat(100000) + 'x', '\n ` \n'.repeat(50000), '\n' + ' '.repeat(200000) + 'x']) markers.stripMarkdown(text)
     assert.ok(Date.now() - start < 1000, 'took ' + (Date.now() - start) + 'ms')
   })
 
