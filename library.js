@@ -107,7 +107,7 @@ let linkPreviews = false
 function runBeforeLinkPreview () {
   const hooks = plugins.loadedHooks['filter:parse.post'] || []
   const preview = hooks.find(hook => hook.id === 'nodebb-plugin-link-preview')
-  const rainbows = hooks.find(hook => hook.id === 'nodebb-plugin-rainbows')
+  const rainbows = hooks.find(hook => hook.id === 'nodebb-plugin-rainbows' && hook.priority === 100)
 
   linkPreviews = !!(preview && rainbows)
   if (!linkPreviews || hooks.indexOf(rainbows) < hooks.indexOf(preview)) return
@@ -757,6 +757,14 @@ exports.parseSignature = async function (data) {
   return data
 }
 
+// The text of a post for topic lists and digests. This runs before NodeBB's own
+// hook, which takes the tags out, so that code can still be told apart.
+exports.cleanPlaintext = async function (data) {
+  if (data.type === 'plaintext' && data.postData) data.postData.content = remove(data.postData.content)
+
+  return data
+}
+
 exports.parsePost = async function (data) {
   const { postData, type } = data
 
@@ -765,9 +773,12 @@ exports.parsePost = async function (data) {
   // Raw source requested (e.g. for editing), leave the markers in.
   if (type === 'markdown') return data
 
+  // Done in cleanPlaintext. Any markers left are code.
+  if (type === 'plaintext') return data
+
   // NodeBB takes styles out of posts it sends to other servers, so colouring
   // those would only leave a useless span around every letter.
-  if (type === 'plaintext' || /^activitypub\./.test(type)) {
+  if (/^activitypub\./.test(type)) {
     postData.content = remove(postData.content)
     return data
   }
@@ -1058,9 +1069,15 @@ function stripToken (text) {
 // The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.
 const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-')
 
+// These have several texts in them that are clean already, and a marker that's
+// code in one could pair up with one in the next.
+const CLEAN_EMAILS = ['notification', 'digest']
+
 exports.cleanEmail = async function (data) {
   if (data) {
     if (typeof data.subject === 'string') data.subject = stripText(data.subject)
+    if (CLEAN_EMAILS.includes(data.template)) return data
+
     if (typeof data.html === 'string') data.html = remove(readEquals(data.html))
     if (typeof data.plaintext === 'string') data.plaintext = stripMarkers(data.plaintext, maskCodeOf(data.html, data.plaintext))
   }

@@ -201,12 +201,29 @@ describe('posts', function () {
     await lib.onLoad({ router: {} })
   })
 
-  it('colours posts, but not text versions and posts for other servers', async function () {
+  it('colours posts, but not posts for other servers', async function () {
     assert.ok((await post({ content: '-=hi=-' })).includes('rainbowified'))
-    for (const type of ['plaintext', 'activitypub.note', 'activitypub.article']) {
+    for (const type of ['activitypub.note', 'activitypub.article']) {
       assert.strictEqual(await post({ content: '<p>-=hi=- <code>-=a=-</code></p>' }, type), '<p>hi <code>-=a=-</code></p>')
     }
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
+  })
+
+  it('leaves code alone in the text versions of posts', async function () {
+    // Run our hooks in their order, with NodeBB's own in between.
+    const core = { priority: 10, method: async data => ({ ...data, postData: { ...data.postData, content: data.postData.content.replace(/<[^>]*>/g, '') } }) }
+    const hooks = require('../plugin.json').hooks
+      .filter(({ hook }) => hook === 'filter:parse.post')
+      .map(({ method, priority }) => ({ priority, method: lib[method] }))
+      .concat(core)
+      .sort((a, b) => a.priority - b.priority)
+
+    let data = { postData: { content: '<p>-=(red)hi=- <code>i -= 1; x=-2</code></p>' }, type: 'plaintext' }
+    for (const { method } of hooks) data = await method(data)
+    assert.strictEqual(data.postData.content, 'hi i -= 1; x=-2')
+
+    const coloured = await lib.cleanPlaintext({ postData: { content: '-=hi=-' }, type: 'default' })
+    assert.strictEqual(coloured.postData.content, '-=hi=-')
   })
 
   it('sends new posts to readers with their colours', async function () {
@@ -282,6 +299,7 @@ describe('posts', function () {
 
 describe('link previews', function () {
   const hook = (id, priority = 10) => ({ id, priority })
+  const plaintext = hook('nodebb-plugin-rainbows', 9)
   const rainbows = () => hook('nodebb-plugin-rainbows', 100)
   const preview = () => hook('nodebb-plugin-link-preview')
 
@@ -298,8 +316,8 @@ describe('link previews', function () {
 
   it('runs before link previews, after mentions, and before the html is cleaned', async function () {
     assert.strictEqual(
-      await order([hook('nodebb-plugin-markdown', 5), preview(), hook('nodebb-plugin-mentions'), hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]),
-      'markdown mentions rainbows link-preview core camo'
+      await order([hook('nodebb-plugin-markdown', 5), plaintext, preview(), hook('nodebb-plugin-mentions'), hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]),
+      'markdown rainbows mentions rainbows link-preview core camo'
     )
     assert.strictEqual(await order([hook('nodebb-plugin-mentions'), preview(), rainbows()]), 'mentions rainbows link-preview')
   })
@@ -396,6 +414,13 @@ describe('cleaning titles', function () {
   it('takes the markers out of titles in emails, where = is escaped', async function () {
     const { html } = await lib.cleanEmail({ html: '<a>-&#x3D;(red,blue)Hi&#x3D;- a &#x3D; b</a>' })
     assert.strictEqual(html, '<a>Hi a &#x3D; b</a>')
+  })
+
+  it('does not pair up code from different topics in digests', async function () {
+    for (const template of ['digest', 'notification']) {
+      const email = { template, subject: 'About -=Hi=-', html: '<p>Why does i -&#x3D; 1 fail?</p><p>I set x&#x3D;-2</p>', plaintext: 'Why does i -= 1 fail?\n\nI set x=-2' }
+      assert.deepStrictEqual(await lib.cleanEmail({ ...email }), { ...email, subject: 'About Hi' })
+    }
   })
 
   it('leaves code in the text version of emails alone', async function () {
