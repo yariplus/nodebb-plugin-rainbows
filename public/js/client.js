@@ -14,26 +14,84 @@
 
   const escapeHtml = text => $('<div>').text(text).html()
 
+  // The code that reads rainbows on the server too, from lib/markers.js.
+  let markers = null
+  const loadMarkers = () => new Promise(function (resolve, reject) {
+    if (markers) return resolve()
+
+    require(['rainbows-markers'], function (loaded) {
+      markers = loaded
+      resolve()
+    }, reject)
+  })
+  loadMarkers().catch(console.error)
+
+  const plainText = text => markers ? markers.stripText(text) : text
+
   // Composer button + dialog
   if (settings.postsEnabled) {
     // First event is the popup composer, second is the full-page one.
     $(window).one('action:composer.loaded action:composer.enhanced', function () {
       require(['composer/formatting'], function (formatting) {
-        formatting.addButtonDispatch('rainbows', openDialog)
+        formatting.addButtonDispatch('rainbows', function (textarea, selectionStart, selectionEnd) {
+          // The dialog would open behind a composer that fills the screen.
+          formatting.exitFullscreen()
+          openDialog(textarea, selectionStart, selectionEnd)
+        })
       })
     })
   }
 
+  // Whether the dialog is open or opening, so a double click opens only one
+  let dialogOpen = false
+
   function openDialog (textarea, selectionStart, selectionEnd) {
+    if (dialogOpen) return
+    dialogOpen = true
+
+    const failed = function (err) {
+      dialogOpen = false
+      console.error(err)
+    }
+
     require(['translator'], function (translator) {
-      translator.translate('[[rainbows:example-text]]').then(function (example) {
-        buildDialog(translator, example, textarea, selectionStart, selectionEnd)
-      })
+      loadMarkers().then(function () {
+        return translator.translate('[[rainbows:example-text]]')
+      }).then(function (example) {
+        return buildDialog(translator, example, textarea, selectionStart, selectionEnd)
+      }).catch(failed)
+    }, failed)
+  }
+
+  // What to put in the new rainbow: { start, end, text }, where text is what's
+  // between start and end, without any rainbows that are there already.
+  function readSelection (value, start, end) {
+    const selected = value.slice(start, end)
+
+    // Leave out the spaces around it. If there's nothing else, only use start.
+    if (selected.trim()) {
+      start += selected.length - selected.trimStart().length
+      end -= selected.length - selected.trimEnd().length
+    } else {
+      end = start
+    }
+
+    const masked = markers.maskMarkdown(value)
+
+    // Rainbows can't be inside each other, so if it's in one, or has a part of
+    // one in it, change all of that one.
+    markers.findRainbows(masked).forEach(function (rainbow) {
+      if (rainbow.start < end && rainbow.end > start) {
+        start = Math.min(start, rainbow.start)
+        end = Math.max(end, rainbow.end)
+      }
     })
+
+    return { start, end, text: markers.stripMarkers(value.slice(start, end), masked.slice(start, end)) }
   }
 
   function buildDialog (translator, example, textarea, selectionStart, selectionEnd) {
-    const selection = $(textarea).val().slice(selectionStart, selectionEnd)
+    const { start, end, text } = readSelection($(textarea).val(), selectionStart, selectionEnd)
     const colors = []
     const themes = Array.isArray(settings.themes) ? settings.themes : []
     let theme = ''
@@ -73,7 +131,7 @@
       return all.length ? '(' + all.join(',') + ')' : ''
     }
 
-    Promise.all([
+    return Promise.all([
       translator.translate(html),
       translator.translate('[[rainbows:rainbows]]'),
       translator.translate('[[modules:bootbox.cancel]]'),
@@ -83,7 +141,7 @@
 
       function preview () {
         // Server escapes the text. Long selections are cut to 500 chars.
-        socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(selection || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
+        socket.emit('plugins.rainbows.colorPost', '~[' + Array.from(text || example).slice(0, 500).join('') + ']~' + options(), function (err, html) {
           if (err) return console.error(err)
           $body.find('.rainbows-preview').html(html)
         })
@@ -112,13 +170,17 @@
 
       function insert () {
         require(['composer/controls', 'composer/preview'], function (controls, composerPreview) {
-          if (selectionStart === selectionEnd) {
-            controls.insertIntoTextarea(textarea, '~[' + example + ']~' + options())
-            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionStart + 2 + example.length)
-          } else {
+          const inserted = text || example
+
+          controls.updateTextareaSelection(textarea, start, end)
+          if (start === end) {
+            controls.insertIntoTextarea(textarea, '~[' + inserted + ']~' + options())
+          } else if (text === $(textarea).val().slice(start, end)) {
             controls.wrapSelectionInTextareaWith(textarea, '~[', ']~' + options())
-            controls.updateTextareaSelection(textarea, selectionStart + 2, selectionEnd + 2)
+          } else {
+            controls.replaceSelectionInTextareaWith(textarea, '~[' + inserted + ']~' + options())
           }
+          controls.updateTextareaSelection(textarea, start + 2, start + 2 + inserted.length)
 
           composerPreview.render($(textarea).parents('[component="composer"]'))
         })
@@ -128,10 +190,14 @@
         title: translated[1],
         message: $body,
         className: 'rainbows-modal',
+        onEscape: true,
         buttons: {
           cancel: { label: translated[2], className: 'btn-link' },
           insert: { label: translated[3], className: 'btn-primary', callback: insert }
         }
+      }).on('hidden.bs.modal', function () {
+        dialogOpen = false
+        textarea.focus()
       })
 
       preview()
@@ -146,14 +212,20 @@
       return at === -1 ? 12 : at
     }
 
-    const colorTags = function () {
+    // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
+    // It's empty on the "All tags" entry of the tag filter.
+    const TAGS = '[data-tag]:not([data-tag=""])'
+
+    const colorTags = function ($tags) {
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
-      // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
-      // It's empty on the "All tags" entry of the tag filter.
-      $('[data-tag]:not([data-tag=""])').each(function () {
-        const $tag = $(this)
-        const tag = String($tag.attr('data-tag'))
+      $tags.each(function () {
+        // The x that removes a tag from the search filters
+        if ($(this).is('[component="tag/filter/delete"]')) return
+
+        const tag = String($(this).attr('data-tag'))
+        // In the tag filter, the name has a colour of its own.
+        const name = $(this).find('[component="tag-markup"]')[0] || this
         const x = index(tag, 0)
         const y = index(tag, 1)
         const z = index(tag, 2)
@@ -163,11 +235,22 @@
         const lum = 95 - y / 6 - lumModifier
 
         // Harmony sets tag colours with !important, so we have to as well.
-        this.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
+        name.style.setProperty('color', 'hsl(' + hue + ',' + sat + '%,' + lum + '%)', 'important')
       })
     }
 
-    $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
+    // NodeBB has no event for some of the places that add tags, such as the
+    // tag search and a topic whose tags were edited, so watch the page.
+    new MutationObserver(function (changes) {
+      changes.forEach(function (change) {
+        change.addedNodes.forEach(function (node) {
+          if (node.nodeType === Node.ELEMENT_NODE) colorTags($(node).find(TAGS).addBack(TAGS))
+        })
+      })
+    }).observe(document.documentElement, { childList: true, subtree: true })
+
+    // For the tags that were on the page before this script
+    $(window).on('action:ajaxify.end', function () { colorTags($(TAGS)) })
   }
 
   const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
@@ -188,31 +271,59 @@
     colorTopics([ajaxify.data.tid], function (topic) {
       const $title = $('[component="topic/title"]')
       const $navbarTitle = $('[component="navbar/title"] span')
+      const $breadcrumb = $('[component="breadcrumb/current"]')
 
       // After an edit NodeBB fades the titles out, puts the new text in and
       // fades them back. Wait for that, or it would overwrite ours.
-      $title.add($navbarTitle).promise().done(function () {
+      $title.add($navbarTitle).add($breadcrumb).promise().done(function () {
         if (!onTopicPage() || String(topic.tid) !== String(ajaxify.data.tid)) return
 
         $title.html(topic.title)
         $navbarTitle.text(topic.plain)
-        // NodeBB uses this for the composer and share links.
-        ajaxify.data.title = topic.plain
+        // Up to 4.13 NodeBB takes the span out of it when it changes the text.
+        $breadcrumb.each(function () {
+          const $span = $(this).find('span')
+          ;($span.length ? $span : $(this)).text(topic.plain)
+        })
+
+        // NodeBB uses these for the composer and share links. Up to 4.13 title
+        // is html, titleRaw is the text, and both have [[ escaped.
+        const old = ajaxify.data.titleRaw !== undefined
+        const escaped = topic.plain.replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;')
+        ajaxify.data.title = old ? escapeHtml(topic.plain).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;') : topic.plain
+        if (old) ajaxify.data.titleRaw = escaped
       })
     })
   }
 
-  // NodeBB shows an edited title as typed, markers and all, so fetch it again.
+  // NodeBB shows an edited title as typed, markers and all. This runs before
+  // NodeBB's own listener, so take them out, and then ask for the colours.
   // This is needed with coloured titles off too.
-  $(window).on('action:posts.edited', function (ev, data) {
-    if (data && data.topic && data.topic.renamed) askTopicPage()
+  socket.on('event:post_edited', function (data) {
+    if (!data || !data.topic || !data.topic.renamed || !data.topic.title) return
+
+    const plain = plainText(data.topic.title)
+    if (plain === data.topic.title) return
+
+    data.topic.title = plain
+    if (onTopicPage() && String(data.topic.tid) === String(ajaxify.data.tid)) askTopicPage()
+  })
+
+  // The World page shows the titles of new posts as they come in.
+  socket.on('event:new_post', function (data) {
+    (data && Array.isArray(data.posts) ? data.posts : []).forEach(function (post) {
+      if (post && post.topic && post.topic.title) post.topic.title = plainText(post.topic.title)
+    })
   })
 
   // Titles arrive plain, with the coloured html in rainbowTitle (see
   // parseController in library.js). Topics without a rainbowTitle field
   // didn't go through it, so fetch those over the socket.
   if (settings.topicsEnabled) {
-    const listSelector = tid => '[component="category/topic"][data-tid="' + parseInt(tid, 10) + '"] [component="topic/header"] a'
+    // Compare whole ids: topics from other servers have ones like 3f2b0c1e-…
+    const listTitles = tid => $('[component="category/topic"]').filter(function () {
+      return $(this).attr('data-tid') === String(tid)
+    }).find('[component="topic/header"] a')
 
     // Apply any rainbowTitles we have. Returns the tids that had none.
     const applyTitles = function (topics) {
@@ -221,7 +332,7 @@
       ;(topics || []).forEach(function (topic) {
         if (!topic) return
         if (topic.rainbowTitle === undefined) return unknown.push(topic.tid)
-        if (topic.rainbowTitle) $(listSelector(topic.tid)).html(topic.rainbowTitle)
+        if (topic.rainbowTitle) listTitles(topic.tid).html(topic.rainbowTitle)
       })
 
       return unknown
@@ -241,7 +352,7 @@
     // Topic lists, including infinite scroll
     $(window).on('action:topics.loaded', function (ev, data) {
       colorTopics(applyTitles(data && data.topics), function (topic) {
-        $(listSelector(topic.tid)).html(topic.title)
+        listTitles(topic.tid).html(topic.title)
       })
     })
 

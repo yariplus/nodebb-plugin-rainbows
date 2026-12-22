@@ -22,6 +22,20 @@ const settingsStore = {
   lumModifier: '0'
 }
 
+// A small forum: alice moderates category 1, bob is a member.
+const alice = 1
+const bob = 2
+const forum = {
+  // tid -> topic
+  topics: {},
+  // pid -> cid
+  posts: {},
+  // cid -> groups that moderate it
+  modGroups: { 1: [], 2: ['helpers'] },
+  // How many times the post cache was cleared
+  resets: 0
+}
+
 const listeners = {}
 
 // Save settings like NodeBB does, and wait for the plugin to reload them.
@@ -34,6 +48,8 @@ async function save (values) {
 const stubs = {
   './src/database': {
     getObject: async () => ({ ...settingsStore }),
+    getSortedSetRange: async () => Object.keys(forum.modGroups),
+    isMemberOfSortedSets: async (keys, name) => keys.map(key => forum.modGroups[key.split(':')[2]].includes(name)),
     deleteObjectFields: async (key, fields) => fields.forEach((field) => { delete settingsStore[field] })
   },
   './src/meta': {
@@ -45,8 +61,24 @@ const stubs = {
   './src/pubsub': { on (event, listener) { listeners[event] = listener } },
   './src/routes/helpers': { setupAdminPageRoute () {} },
   './src/socket.io/plugins': {},
-  './src/posts/cache': { reset () {} },
-  './src/user': { isAdminOrGlobalMod: async () => false, isModerator: async () => false },
+  './src/posts/cache': { reset () { forum.resets++ } },
+  './src/plugins': { loadedHooks: {} },
+  './src/user': {
+    isAdminOrGlobalMod: async () => false,
+    isModerator: async (uid, cid) => uid === alice && String(cid) === '1',
+    isModeratorOfAnyCategory: async uid => uid === alice
+  },
+  './src/groups': { isPrivilegeGroup: name => name.startsWith('cid:') },
+  './src/posts': { getCidByPid: async pid => forum.posts[pid] },
+  './src/topics': {
+    getTopicField: async (tid, field) => forum.topics[tid][field],
+    getTopicsFields: async tids => tids.map(tid => forum.topics[tid] && { ...forum.topics[tid] })
+  },
+  './src/privileges': {
+    categories: { get: async (cid, uid) => ({ view_deleted: uid === alice }) },
+    topics: { filterTids: async (privilege, tids) => tids }
+  },
+  './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
   validator: require('validator')
 }
 
@@ -55,5 +87,9 @@ const stubs = {
 if (!process.mainModule) process.mainModule = { require: null }
 process.mainModule.require = id => stubs[id] || {}
 
+exports.alice = alice
+exports.bob = bob
+exports.forum = forum
+exports.plugins = stubs['./src/plugins']
 exports.settingsStore = settingsStore
 exports.save = save

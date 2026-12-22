@@ -3,7 +3,7 @@
 
 	<div class="row m-0">
 		<div id="spy-container" class="col-12 col-md-8 px-0 mb-4" tabindex="0">
-			<form role="form" id="rainbows">
+			<form role="form" id="rainbows" autocomplete="off">
 				<div class="mb-4">
 					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.usage]]</h5>
 

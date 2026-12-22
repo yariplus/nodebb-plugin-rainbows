@@ -37,6 +37,8 @@ Options go in parentheses, separated by commas. With `-= =-` they come first, wi
 | `mirror` | Repeats the colors in reverse at the end, so `red,blue,mirror` goes red, blue, red. |
 | `theme:{name}` | Uses the colors and options saved as the theme `{name}`. |
 
+If there's anything else in the parentheses, they're part of the text, so `-=(Solved) My question=-` keeps its `(Solved)`.
+
 ### Examples
 
 A plain rainbow:
@@ -64,6 +66,8 @@ A colored topic title. Put the markers in the title when you write the topic:
 
 Each colored character adds some HTML to the page, so one post gets at most about 2,000 colored pieces. When a post has more rainbow text than that, neighboring characters share a color (on long text this looks the same), and any rainbow that still doesn't fit is shown without colors. A rainbow uses at most 100 colors.
 
+Titles have their colors on topic pages and in topic lists. Everywhere else, such as in widgets, search results, notifications, emails and feeds, they're plain text. Posts sent to other servers are plain text too.
+
 ## Settings and Themes
 
 The plugin's settings are in the ACP under **Plugins > Rainbows**.
@@ -77,4 +81,4 @@ Where rainbows are turned off, or the author is not allowed to use them, the mar
 
 ## Composer Button
 
-A rainbow button is added to the composer's formatting bar. It opens a dialog where you pick colors from a set of swatches or a color picker and see a live preview. It then puts the rainbow around the selected text.
+A rainbow button is added to the composer's formatting bar. It opens a dialog where you pick colors from a set of swatches or a color picker and see a live preview. It then puts the rainbow around the selected text. If that already is a rainbow, or part of one, the new colors replace the old ones.
