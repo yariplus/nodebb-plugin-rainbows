@@ -414,6 +414,15 @@ describe('cleaning titles', function () {
     assert.strictEqual(data.bodyLong, '<p>hello <code>-=a=-</code> you x</p>')
   })
 
+  it('makes html of posts that NodeBB puts in notifications as they were typed', async function () {
+    const content = '-=(red,blue)Hi=- **you** `-=a=-`\n\n```\n<b> i -= 1;\nx=-2;\n```'
+    const html = '<p>Hi <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
+    forum.saved = { 1: { content } }
+
+    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: content } })).data.bodyLong, html)
+    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: html } })).data.bodyLong, html)
+  })
+
   it('never leaves a title empty', async function () {
     for (const title of ['-=(red)=-', '-= =-']) {
       assert.strictEqual((await lib.cleanFederatedNote({ object: { name: title } })).object.name, title)
