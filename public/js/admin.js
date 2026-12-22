@@ -7,19 +7,22 @@ define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function 
     // NodeBB 4.15+ doesn't translate [[...]] in ACP templates anymore, so do
     // it here. On older versions this is a no-op.
     const $form = $('#rainbows')
+    const $save = $('#save')
+
+    // Disable save until settings load, so we don't save blanks over them.
+    $save.prop('disabled', true)
 
     Promise.all([
       translator.translate($form.html()),
       translator.translate('[[rainbows:admin.theme-name]]|[[rainbows:admin.theme-name-format]]|[[rainbows:admin.theme-options]]|[[rainbows:admin.remove-theme]]')
     ]).then(function (translated) {
       $form.html(translated[0])
-      setup($form, translated[1].split('|'))
-    })
+      setup($form, $save, translated[1].split('|'))
+    }).catch(alerts.error)
   }
 
-  function setup ($form, [name, format, options, remove]) {
-    const $themes = $('#rainbows-themes')
-    const $save = $('#save')
+  function setup ($form, $save, [name, format, options, remove]) {
+    const $themes = $form.find('#rainbows-themes')
 
     // The rows below aren't saved themselves. Their themes go in this hidden
     // field, as JSON.
@@ -63,10 +66,7 @@ define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function 
       $saved.val(JSON.stringify(themes)).trigger('change')
     }
 
-    $('#rainbows-add-theme').on('click', function () { addTheme() })
-
-    // Disable save until settings load, so we don't save blanks over them.
-    $save.prop('disabled', true)
+    $form.find('#rainbows-add-theme').on('click', function () { addTheme() })
 
     settings.load('rainbows', $form, function (err, values) {
       if (err) return alerts.error(err)
@@ -85,7 +85,11 @@ define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function 
       storeThemes()
 
       settings.save('rainbows', $form, function (err) {
-        if (err) return alerts.error(err)
+        if (err) {
+          // NodeBB counts this as saved. The change event undoes that.
+          $saved.trigger('change')
+          return alerts.error(err)
+        }
 
         alerts.success('[[rainbows:admin.saved]]')
       })

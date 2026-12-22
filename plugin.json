@@ -15,13 +15,19 @@
 		{ "hook": "filter:messaging.parse",    "method": "parseChat" },
 		{ "hook": "filter:messaging.getTeaser", "method": "cleanTeaser" },
 		{ "hook": "filter:middleware.render",  "method": "parseController" },
+		{ "hook": "filter:topics.get",         "method": "cleanTopics", "priority": 100 },
+		{ "hook": "filter:search.contentGetResult", "method": "cleanSearch" },
+		{ "hook": "filter:composer.push",      "method": "cleanComposer" },
 		{ "hook": "filter:admin.header.build", "method": "adminHeader" },
 		{ "hook": "filter:config.get",         "method": "configGet" },
 		{ "hook": "filter:composer.formatting", "method": "composerFormatting" },
 		{ "hook": "filter:middleware.renderHeader", "method": "renderHeader" },
 		{ "hook": "filter:notifications.create", "method": "cleanNotification" },
 		{ "hook": "filter:email.modify",       "method": "cleanEmail" },
-		{ "hook": "filter:activitypub.mocks.note", "method": "cleanFederatedNote" }
+		{ "hook": "filter:activitypub.mocks.note", "method": "cleanFederatedNote" },
+		{ "hook": "action:group.join",         "method": "onGroupChange" },
+		{ "hook": "action:group.leave",        "method": "onGroupChange" },
+		{ "hook": "action:topic.move",         "method": "onTopicMove" }
 	],
 	"scripts": [
 		"public/js/client.js"

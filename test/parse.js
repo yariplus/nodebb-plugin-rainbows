@@ -1,7 +1,7 @@
 'use strict'
 
 const assert = require('assert')
-const { settingsStore, save } = require('./setup')
+const { alice, bob, forum, plugins, settingsStore, save } = require('./setup')
 const markdown = require('markdown-it')({ html: false, xhtmlOut: true, breaks: true, linkify: true })
 const lib = require('../library')
 
@@ -10,6 +10,17 @@ const render = async text => lib.parseRaw(markdown.render(text))
 
 // Strip the colour spans so we can compare structure.
 const plain = html => html.replace(/<span style="color:#[\da-f]{6}">([^<]*?)<\/span>/g, '$1')
+
+// Run test with some settings changed.
+const withSettings = (values, test) => async function () {
+  const before = Object.fromEntries(Object.keys(values).map(key => [key, settingsStore[key]]))
+  await save(values)
+  try {
+    await test()
+  } finally {
+    await save(before)
+  }
+}
 
 describe('parse', function () {
   before(async function () {
@@ -91,13 +102,138 @@ describe('parse', function () {
     assert.deepStrictEqual(html.match(/#[\da-f]{6}/g), ['#ff0000', '#800080', '#0000ff', '#800080', '#ff0000'])
   })
 
-  it('takes the markers out when posts are off', async function () {
-    await save({ postsEnabled: 'off' })
-    try {
-      assert.strictEqual(await render('-=hi=- `a -= b`'), '<p>hi <code>a -= b</code></p>\n')
-    } finally {
-      await save({ postsEnabled: 'on' })
+  it('takes the markers out when posts are off', withSettings({ postsEnabled: 'off' }, async function () {
+    assert.strictEqual(await render('-=hi=- `a -= b`'), '<p>hi <code>a -= b</code></p>\n')
+  }))
+
+  it('takes the markers off a rainbow with only an emoji, image or code in it', async function () {
+    const image = '<img src="/a.png" alt="a" />'
+    assert.strictEqual(await lib.parseRaw('<p>-=' + image + '=- ~[' + image + ' ' + image + ']~(red,blue)</p>'), '<p>' + image + ' ' + image + ' ' + image + '</p>')
+    assert.strictEqual(await render('-=`a`=-'), '<p><code>a</code></p>\n')
+  })
+
+  it('still colours what comes after one of those', async function () {
+    assert.strictEqual(plain(await lib.parseRaw('-=<img src="/a.png">=- -=hi=-')), '<img src="/a.png"> <span class="rainbowified">hi</span>')
+  })
+
+  it('leaves empty rainbows and colours it does not know as they are', async function () {
+    for (const text of ['-= =-', '-=<em></em>=-', '-=(nocolour)hi=-']) assert.strictEqual(await lib.parseRaw(text), text)
+  })
+
+  it('does not take =- into the address of a link', async function () {
+    const html = plain(await render('-=https://example.com/a=- and -=(red)see https://example.com/b=-'))
+    assert.strictEqual(html, '<p><a href="https://example.com/a"><span class="rainbowified">https://example.com/a</span></a> and ' +
+      '<span class="rainbowified">see </span><a href="https://example.com/b"><span class="rainbowified">https://example.com/b</span></a></p>\n')
+  })
+})
+
+describe('posts', function () {
+  const post = async (postData, type = 'default') => (await lib.parsePost({ postData, type })).postData.content
+
+  before(async function () {
+    forum.topics = { 1: { tid: 1, cid: 1 }, 2: { tid: 2, cid: 2 } }
+    forum.posts = { 11: 1, 22: 2 }
+    await lib.onLoad({ router: {} })
+  })
+
+  it('colours posts, but not text versions and posts for other servers', async function () {
+    assert.ok((await post({ content: '-=hi=-' })).includes('rainbowified'))
+    for (const type of ['plaintext', 'activitypub.note', 'activitypub.article']) {
+      assert.strictEqual(await post({ content: '<p>-=hi=- <code>-=a=-</code></p>' }, type), '<p>hi <code>-=a=-</code></p>')
     }
+    assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
+  })
+
+  it('only colours posts by moderators of their category, with or without a tid', withSettings({ postsModsOnly: 'on' }, async function () {
+    const coloured = async postData => (await post({ content: '-=hi=-', ...postData })).includes('rainbowified')
+
+    assert.strictEqual(await coloured({ uid: alice, tid: 1 }), true)
+    assert.strictEqual(await coloured({ uid: alice, tid: 2 }), false)
+    assert.strictEqual(await coloured({ uid: alice, pid: 11 }), true)
+    assert.strictEqual(await coloured({ uid: alice, pid: 22 }), false)
+    assert.strictEqual(await coloured({ uid: alice }), false)
+    assert.strictEqual(await coloured({ uid: bob, tid: 1 }), false)
+  }))
+
+  it('clears the post cache when moderators change or a topic moves', withSettings({ postsModsOnly: 'on' }, async function () {
+    const clears = async (change) => {
+      const before = forum.resets
+      await change()
+      return forum.resets > before
+    }
+
+    for (const groupNames of [['administrators'], ['Global Moderators'], ['cid:1:privileges:moderate'], ['cid:1:privileges:groups:moderate'], ['others', 'helpers']]) {
+      assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), true, groupNames.join())
+    }
+    assert.strictEqual(await clears(() => lib.onGroupChange({ groupName: 'helpers', uid: bob })), true)
+    assert.strictEqual(await clears(() => lib.onTopicMove({ tid: 1 })), true)
+
+    for (const groupNames of [['others'], ['cid:1:privileges:topics:read'], []]) {
+      assert.strictEqual(await clears(() => lib.onGroupChange({ groupNames, uid: bob })), false, groupNames.join())
+    }
+  }))
+
+  it('keeps the post cache when everybody may use colours', async function () {
+    const before = forum.resets
+    await lib.onGroupChange({ groupNames: ['administrators'], uid: bob })
+    await lib.onTopicMove({ tid: 1 })
+    assert.strictEqual(forum.resets, before)
+  })
+
+  it('only shows the composer button to people who can use it', async function () {
+    const shown = async payload => (await lib.composerFormatting({ options: [], ...payload })).options.length > 0
+
+    assert.strictEqual(await shown({ uid: bob }), true)
+    await withSettings({ postsModsOnly: 'on' }, async function () {
+      assert.strictEqual(await shown({ uid: bob }), false)
+      assert.strictEqual(await shown({ uid: alice }), true)
+      // NodeBB 4.0 doesn't say who it's for.
+      assert.strictEqual(await shown({}), true)
+    })()
+    await withSettings({ postsEnabled: 'off' }, async function () {
+      assert.strictEqual(await shown({ uid: alice }), false)
+    })()
+  })
+})
+
+describe('link previews', function () {
+  const hook = (id, priority = 10) => ({ id, priority })
+  const rainbows = () => hook('nodebb-plugin-rainbows', 100)
+  const preview = () => hook('nodebb-plugin-link-preview')
+
+  const order = async (hooks) => {
+    plugins.loadedHooks = { 'filter:parse.post': hooks }
+    await lib.onLoad({ router: {} })
+    return plugins.loadedHooks['filter:parse.post'].map(({ id }) => id.replace('nodebb-plugin-', '')).join(' ')
+  }
+
+  afterEach(async function () {
+    plugins.loadedHooks = {}
+    await lib.onLoad({ router: {} })
+  })
+
+  it('runs before link previews, after mentions, and before the html is cleaned', async function () {
+    assert.strictEqual(
+      await order([hook('nodebb-plugin-markdown', 5), preview(), hook('nodebb-plugin-mentions'), hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]),
+      'markdown mentions rainbows link-preview core camo'
+    )
+    assert.strictEqual(await order([hook('nodebb-plugin-mentions'), preview(), rainbows()]), 'mentions rainbows link-preview')
+  })
+
+  it('changes nothing without them, or when loaded again', async function () {
+    assert.strictEqual(await order([hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]), 'core camo rainbows')
+    assert.strictEqual(await order([rainbows(), preview(), hook('core')]), 'rainbows link-preview core')
+  })
+
+  it('keeps a coloured link from being replaced by a preview', async function () {
+    // A link that's alone in its paragraph gets a preview.
+    const alone = /<p><a [^>]*>.*?<\/a><\/p>/
+    const text = '~[https://example.com]~(red,blue)\n\n-=one\n\nhttps://example.com\n\ntwo=-'
+
+    await order([rainbows(), preview()])
+    const [link, ...rest] = (await render(text)).split('\n')
+    assert.ok(!alone.test(link), link)
+    assert.ok(alone.test(rest.join('\n')))
   })
 })
 
@@ -113,6 +249,31 @@ describe('cleaning titles', function () {
     assert.strictEqual(object.name, 'Hi there')
   })
 
+  it('takes the markers out of federated markdown, but not out of code', async function () {
+    const clean = async content => (await lib.cleanFederatedNote({ object: { source: { content } } })).object.source.content
+
+    assert.strictEqual(await clean('-=(red)a=- `-=b=-` ~[c]~(blue)'), 'a `-=b=-` c')
+    assert.strictEqual(await clean('```\n-=a=- `x`\n```\n-=b=-'), '```\n-=a=- `x`\n```\nb')
+    assert.strictEqual(await clean('``-=a=- ` `` -=`=-'), '``-=a=- ` `` `')
+    assert.strictEqual((await lib.cleanFederatedNote({ object: { source: null } })).object.source, null)
+  })
+
+  it('reads options with the commas NodeBB escapes in notifications', async function () {
+    const { data } = await lib.cleanNotification({ data: { bodyShort: '[[notifications:user-posted-to, bob, -=(red&#44;blue)Hi=- ~[you]~(red&#44; blue)&#44; there]]' } })
+    assert.strictEqual(data.bodyShort, '[[notifications:user-posted-to, bob, Hi you&#44; there]]')
+  })
+
+  it('strips titles as text, not html', async function () {
+    const title = '-=I <3 you & me=- >_<'
+    assert.strictEqual((await lib.cleanNotification({ data: { topicTitle: title } })).data.topicTitle, 'I <3 you & me >_<')
+    assert.strictEqual((await lib.renderHeader({ templateData: { browserTitle: title } })).templateData.browserTitle, 'I <3 you & me >_<')
+  })
+
+  it('takes the markers out of titles in emails, where = is escaped', async function () {
+    const { html } = await lib.cleanEmail({ html: '<a>-&#x3D;(red,blue)Hi&#x3D;- a &#x3D; b</a>' })
+    assert.strictEqual(html, '<a>Hi a &#x3D; b</a>')
+  })
+
   it('takes the markers out of the chat list', async function () {
     const data = await lib.cleanTeaser({ teaser: { content: '-=(red)hello=- ~[you]~(blue) there' } })
     assert.strictEqual(data.teaser.content, 'hello you there')
@@ -122,6 +283,89 @@ describe('cleaning titles', function () {
   it('keeps a brightness of 0 (#32)', async function () {
     const { rainbows } = await lib.configGet({})
     assert.strictEqual(rainbows.lumModifier, 0)
+  })
+})
+
+describe('topic titles', function () {
+  const title = '-=(red)A & B=- <ok>'
+  const escaped = '-=(red)A &amp; B=- &lt;ok&gt;'
+  const colouredTitle = '<span class="rainbowified">A &amp; B</span> &lt;ok&gt;'
+
+  const clean = async (topic, uid = bob) => (await lib.cleanTopics({ uid, topics: [topic] })).topics[0]
+
+  before(async function () {
+    await lib.onLoad({ router: {} })
+  })
+
+  it('colours and cleans the titles in every list', async function () {
+    const topic = await clean({ tid: 1, title })
+    assert.strictEqual(topic.title, 'A & B <ok>')
+    assert.strictEqual(plain(topic.rainbowTitle), colouredTitle)
+    assert.strictEqual((await clean({ tid: 1, title: 'plain' })).rainbowTitle, null)
+    assert.deepStrictEqual((await lib.cleanTopics({ topics: [null] })).topics, [null])
+  })
+
+  it('does not escape titles twice on NodeBB 4.13 and older', async function () {
+    const topic = await clean({ tid: 1, title: escaped, titleRaw: title })
+    assert.strictEqual(topic.title, 'A &amp; B &lt;ok&gt;')
+    assert.strictEqual(topic.titleRaw, 'A & B <ok>')
+    assert.strictEqual(plain(topic.rainbowTitle), colouredTitle)
+  })
+
+  it('does not give away the titles of deleted topics', async function () {
+    const deleted = { tid: 1, cid: 1, title, deleted: 1 }
+    assert.strictEqual((await clean({ ...deleted })).rainbowTitle, null)
+    assert.ok((await clean({ ...deleted }, alice)).rainbowTitle)
+    assert.ok((await clean({ ...deleted, isOwner: true })).rainbowTitle)
+  })
+
+  it('sends coloured and plain titles over the socket', async function () {
+    const { colorTopics } = process.mainModule.require('./src/socket.io/plugins').rainbows
+
+    forum.topics = { 1: { tid: 1, title }, 2: { tid: 2, title: 'plain' }, 'a-b': { tid: 'a-b', title: escaped, titleRaw: title } }
+    const { topics } = await colorTopics({ uid: bob }, { tids: [1, 2, 'a-b'] })
+    assert.deepStrictEqual(topics.map(topic => ({ ...topic, title: plain(topic.title) })), [
+      { tid: 1, title: colouredTitle, plain: 'A & B <ok>' },
+      { tid: 'a-b', title: colouredTitle, plain: 'A & B <ok>' }
+    ])
+  })
+
+  it('takes the markers out of titles all over a page', async function () {
+    const page = async templateData => (await lib.parseController({ templateData })).templateData
+
+    const topic = await page({
+      tid: 1,
+      title,
+      breadcrumbs: [{ text: title }],
+      merger: { mergedIntoTitle: title },
+      forker: { forkedFromTitle: title },
+      posts: [{ topic: { title } }]
+    })
+    assert.ok(topic.rainbowTitle)
+    delete topic.rainbowTitle
+    assert.ok(!JSON.stringify(topic).includes('-='), JSON.stringify(topic))
+
+    // One that already went through cleanTopics keeps its colours.
+    const list = await page({ topics: [await clean({ tid: 1, title })] })
+    assert.strictEqual(plain(list.topics[0].rainbowTitle), colouredTitle)
+
+    const categories = await page({ categories: [{ posts: [{ tid: 1, repliedString: '[[topic:replied-in-ago, /a, ' + title + ']]' }] }] })
+    assert.ok(!JSON.stringify(categories).includes('-='))
+  })
+
+  it('only shows the markers in the composer when it can edit the title', async function () {
+    const compose = async data => (await lib.parseController({ templateData: { template: { compose: true }, topicTitle: title, ...data } })).templateData.topicTitle
+    assert.strictEqual(await compose({}), 'A & B <ok>')
+    assert.strictEqual(await compose({ isTopicOrMain: true }), title)
+
+    assert.strictEqual((await lib.cleanComposer({ title, isMain: false })).title, 'A & B <ok>')
+    assert.strictEqual((await lib.cleanComposer({ title, isMain: true })).title, title)
+  })
+
+  it('takes the markers out of quick search results', async function () {
+    const { result } = await lib.cleanSearch({ result: { posts: [{ topic: { title } }, null] } })
+    assert.strictEqual(result.posts[0].topic.title, 'A & B <ok>')
+    await lib.cleanSearch({ result: {} })
   })
 })
 
@@ -321,6 +565,18 @@ describe('settings', function () {
     await save({ hueModifier: '5', _: old })
     await load()
     assert.deepStrictEqual({ ...settingsStore }, { ...expected, hueModifier: '5' })
+  })
+
+  it('moves themes and the tag setting from 1.0 to 1.5', async function () {
+    replaceStore({ v: '1.0.0', _: JSON.stringify({ rainbowifyTags: false, themes: ['mine=red,blue', 'oops'], lumModifier: 500 }) })
+    await load()
+    assert.strictEqual(settingsStore.themes, '[{"name":"mine","value":"red,blue"}]')
+    assert.strictEqual(settingsStore.tagsEnabled, 'off')
+    assert.strictEqual(settingsStore.lumModifier, '40')
+
+    replaceStore({ v: '1.4.0', _: JSON.stringify({ themes: { mine: 'red,blue', yours: 'pink' } }) })
+    await load()
+    assert.strictEqual(settingsStore.themes, '[{"name":"mine","value":"red,blue"},{"name":"yours","value":"pink"}]')
   })
 
   it('falls back to the defaults if the old settings are broken', async function () {

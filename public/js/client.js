@@ -24,12 +24,23 @@
     })
   }
 
+  // Whether the dialog is open or opening, so a double click opens only one
+  let dialogOpen = false
+
   function openDialog (textarea, selectionStart, selectionEnd) {
+    if (dialogOpen) return
+    dialogOpen = true
+
+    const failed = function (err) {
+      dialogOpen = false
+      console.error(err)
+    }
+
     require(['translator'], function (translator) {
       translator.translate('[[rainbows:example-text]]').then(function (example) {
-        buildDialog(translator, example, textarea, selectionStart, selectionEnd)
-      })
-    })
+        return buildDialog(translator, example, textarea, selectionStart, selectionEnd)
+      }).catch(failed)
+    }, failed)
   }
 
   function buildDialog (translator, example, textarea, selectionStart, selectionEnd) {
@@ -73,7 +84,7 @@
       return all.length ? '(' + all.join(',') + ')' : ''
     }
 
-    Promise.all([
+    return Promise.all([
       translator.translate(html),
       translator.translate('[[rainbows:rainbows]]'),
       translator.translate('[[modules:bootbox.cancel]]'),
@@ -132,7 +143,7 @@
           cancel: { label: translated[2], className: 'btn-link' },
           insert: { label: translated[3], className: 'btn-primary', callback: insert }
         }
-      })
+      }).on('hidden.bs.modal', function () { dialogOpen = false })
 
       preview()
     })
@@ -146,14 +157,15 @@
       return at === -1 ? 12 : at
     }
 
-    const colorTags = function () {
+    // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
+    // It's empty on the "All tags" entry of the tag filter.
+    const TAGS = '[data-tag]:not([data-tag=""])'
+
+    const colorTags = function ($tags) {
       if (ajaxify.data && ajaxify.data.template && String(ajaxify.data.template.name).startsWith('admin')) return
 
-      // Use [data-tag], not .tag: Harmony puts .tag on the whole tag page.
-      // It's empty on the "All tags" entry of the tag filter.
-      $('[data-tag]:not([data-tag=""])').each(function () {
-        const $tag = $(this)
-        const tag = String($tag.attr('data-tag'))
+      $tags.each(function () {
+        const tag = String($(this).attr('data-tag'))
         const x = index(tag, 0)
         const y = index(tag, 1)
         const z = index(tag, 2)
@@ -167,7 +179,18 @@
       })
     }
 
-    $(window).on('action:ajaxify.end action:topics.loaded action:posts.loaded', colorTags)
+    // NodeBB has no event for some of the places that add tags, such as the
+    // tag search and a topic whose tags were edited, so watch the page.
+    new MutationObserver(function (changes) {
+      changes.forEach(function (change) {
+        change.addedNodes.forEach(function (node) {
+          if (node.nodeType === Node.ELEMENT_NODE) colorTags($(node).find(TAGS).addBack(TAGS))
+        })
+      })
+    }).observe(document.documentElement, { childList: true, subtree: true })
+
+    // For the tags that were on the page before this script
+    $(window).on('action:ajaxify.end', function () { colorTags($(TAGS)) })
   }
 
   const onTopicPage = () => !!(ajaxify.data && ajaxify.data.tid && ajaxify.data.template && ajaxify.data.template.name === 'topic')
@@ -188,16 +211,26 @@
     colorTopics([ajaxify.data.tid], function (topic) {
       const $title = $('[component="topic/title"]')
       const $navbarTitle = $('[component="navbar/title"] span')
+      const $breadcrumb = $('[component="breadcrumb/current"]')
 
       // After an edit NodeBB fades the titles out, puts the new text in and
       // fades them back. Wait for that, or it would overwrite ours.
-      $title.add($navbarTitle).promise().done(function () {
+      $title.add($navbarTitle).add($breadcrumb).promise().done(function () {
         if (!onTopicPage() || String(topic.tid) !== String(ajaxify.data.tid)) return
 
         $title.html(topic.title)
         $navbarTitle.text(topic.plain)
-        // NodeBB uses this for the composer and share links.
-        ajaxify.data.title = topic.plain
+        // Up to 4.13 NodeBB takes the span out of it when it changes the text.
+        $breadcrumb.each(function () {
+          const $span = $(this).find('span')
+          ;($span.length ? $span : $(this)).text(topic.plain)
+        })
+
+        // NodeBB uses these for the composer and share links. Up to 4.13 title
+        // is html, and titleRaw is the text.
+        const old = ajaxify.data.titleRaw !== undefined
+        ajaxify.data.title = old ? escapeHtml(topic.plain) : topic.plain
+        if (old) ajaxify.data.titleRaw = topic.plain
       })
     })
   }
@@ -212,7 +245,10 @@
   // parseController in library.js). Topics without a rainbowTitle field
   // didn't go through it, so fetch those over the socket.
   if (settings.topicsEnabled) {
-    const listSelector = tid => '[component="category/topic"][data-tid="' + parseInt(tid, 10) + '"] [component="topic/header"] a'
+    // Compare whole ids: topics from other servers have ones like 3f2b0c1e-…
+    const listTitles = tid => $('[component="category/topic"]').filter(function () {
+      return $(this).attr('data-tid') === String(tid)
+    }).find('[component="topic/header"] a')
 
     // Apply any rainbowTitles we have. Returns the tids that had none.
     const applyTitles = function (topics) {
@@ -221,7 +257,7 @@
       ;(topics || []).forEach(function (topic) {
         if (!topic) return
         if (topic.rainbowTitle === undefined) return unknown.push(topic.tid)
-        if (topic.rainbowTitle) $(listSelector(topic.tid)).html(topic.rainbowTitle)
+        if (topic.rainbowTitle) listTitles(topic.tid).html(topic.rainbowTitle)
       })
 
       return unknown
@@ -241,7 +277,7 @@
     // Topic lists, including infinite scroll
     $(window).on('action:topics.loaded', function (ev, data) {
       colorTopics(applyTitles(data && data.topics), function (topic) {
-        $(listSelector(topic.tid)).html(topic.title)
+        listTitles(topic.tid).html(topic.title)
       })
     })
 
