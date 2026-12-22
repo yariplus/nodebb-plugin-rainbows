@@ -28,7 +28,7 @@
 	"admin.theme-name": "Name",
 	"admin.theme-options": "Theme options",
 	"admin.remove-theme": "Remove theme",
-	"admin.invalid-theme-name": "The theme name \"%1\" can only have letters, numbers, _ and #.",
+	"admin.theme-name-format": "A theme name can only have letters, numbers, _ and #.",
 	"admin.topics": "Topic Titles",
 	"admin.topics-enabled": "Enable coloured topic titles.",
 	"admin.topics-mods-only": "Only allow moderators to use colours in topic titles.",

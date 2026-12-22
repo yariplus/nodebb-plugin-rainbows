@@ -26,11 +26,11 @@
 					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.posts]]</h5>
 
 					<div class="form-check mb-2">
-						<input type="checkbox" class="form-check-input" data-key="postsEnabled" id="postsEnabled">
+						<input type="checkbox" class="form-check-input" name="postsEnabled" id="postsEnabled">
 						<label class="form-check-label" for="postsEnabled">[[rainbows:admin.posts-enabled]]</label>
 					</div>
 					<div class="form-check mb-2">
-						<input type="checkbox" class="form-check-input" data-key="postsModsOnly" id="postsModsOnly">
+						<input type="checkbox" class="form-check-input" name="postsModsOnly" id="postsModsOnly">
 						<label class="form-check-label" for="postsModsOnly">[[rainbows:admin.posts-mods-only]]</label>
 					</div>
 				</div>
@@ -39,6 +39,7 @@
 					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.themes]]</h5>
 
 					<p class="form-text">[[rainbows:admin.themes-help]]</p>
+					<input type="hidden" name="themes">
 					<div id="rainbows-themes" class="mb-2"></div>
 					<button type="button" class="btn btn-light border btn-sm" id="rainbows-add-theme"><i class="fa fa-plus"></i> [[rainbows:admin.add-theme]]</button>
 				</div>
@@ -47,11 +48,11 @@
 					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.topics]]</h5>
 
 					<div class="form-check mb-2">
-						<input type="checkbox" class="form-check-input" data-key="topicsEnabled" id="topicsEnabled">
+						<input type="checkbox" class="form-check-input" name="topicsEnabled" id="topicsEnabled">
 						<label class="form-check-label" for="topicsEnabled">[[rainbows:admin.topics-enabled]]</label>
 					</div>
 					<div class="form-check mb-2">
-						<input type="checkbox" class="form-check-input" data-key="topicsModsOnly" id="topicsModsOnly">
+						<input type="checkbox" class="form-check-input" name="topicsModsOnly" id="topicsModsOnly">
 						<label class="form-check-label" for="topicsModsOnly">[[rainbows:admin.topics-mods-only]]</label>
 					</div>
 				</div>
@@ -60,16 +61,16 @@
 					<h5 class="fw-bold tracking-tight settings-header">[[rainbows:admin.tags]]</h5>
 
 					<div class="form-check mb-2">
-						<input type="checkbox" class="form-check-input" data-key="tagsEnabled" id="tagsEnabled">
+						<input type="checkbox" class="form-check-input" name="tagsEnabled" id="tagsEnabled">
 						<label class="form-check-label" for="tagsEnabled">[[rainbows:admin.tags-enabled]]</label>
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="hueModifier">[[rainbows:admin.hue]] <small class="text-muted">[[rainbows:admin.hue-help]]</small></label>
-						<input type="number" class="form-control" data-key="hueModifier" id="hueModifier" placeholder="0" min="0" max="360">
+						<input type="number" class="form-control" name="hueModifier" id="hueModifier" placeholder="0" min="0" max="360" required>
 					</div>
 					<div class="mb-3">
 						<label class="form-label" for="lumModifier">[[rainbows:admin.brightness]] <small class="text-muted">[[rainbows:admin.brightness-help]]</small></label>
-						<input type="number" class="form-control" data-key="lumModifier" id="lumModifier" placeholder="40" min="0" max="80">
+						<input type="number" class="form-control" name="lumModifier" id="lumModifier" placeholder="40" min="0" max="80" required>
 					</div>
 				</div>
 			</form>

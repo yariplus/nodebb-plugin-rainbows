@@ -8,6 +8,7 @@
 	],
 	"hooks": [
 		{ "hook": "static:app.load",           "method": "onLoad" },
+		{ "hook": "filter:settings.get",       "method": "getSettings" },
 		{ "hook": "filter:parse.raw",          "method": "parseRaw", "priority": 100 },
 		{ "hook": "filter:parse.post",         "method": "parsePost", "priority": 100 },
 		{ "hook": "filter:parse.signature",    "method": "parseSignature", "priority": 100 },

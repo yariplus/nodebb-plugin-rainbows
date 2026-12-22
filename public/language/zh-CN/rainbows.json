@@ -28,7 +28,7 @@
 	"admin.theme-name": "名称",
 	"admin.theme-options": "主题选项",
 	"admin.remove-theme": "删除主题",
-	"admin.invalid-theme-name": "主题名称“%1”只能包含字母、数字、_ 和 #。",
+	"admin.theme-name-format": "主题名称只能包含字母、数字、_ 和 #。",
 	"admin.topics": "主题标题",
 	"admin.topics-enabled": "启用彩色主题标题。",
 	"admin.topics-mods-only": "仅允许版主在主题标题中使用颜色。",

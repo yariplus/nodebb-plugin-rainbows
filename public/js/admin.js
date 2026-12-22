@@ -1,24 +1,29 @@
 'use strict'
 
-define('admin/plugins/rainbows', ['alerts', 'translator'], function (alerts, translator) {
+define('admin/plugins/rainbows', ['settings', 'alerts', 'translator'], function (settings, alerts, translator) {
   const ACP = {}
-
-  const SWITCHES = ['postsEnabled', 'postsModsOnly', 'tagsEnabled', 'topicsEnabled', 'topicsModsOnly']
 
   ACP.init = function () {
     // NodeBB 4.15+ doesn't translate [[...]] in ACP templates anymore, so do
     // it here. On older versions this is a no-op.
     const $form = $('#rainbows')
 
-    translator.translate($form.html()).then(function (html) {
-      $form.html(html)
-      setup($form)
+    Promise.all([
+      translator.translate($form.html()),
+      translator.translate('[[rainbows:admin.theme-name]]|[[rainbows:admin.theme-name-format]]|[[rainbows:admin.theme-options]]|[[rainbows:admin.remove-theme]]')
+    ]).then(function (translated) {
+      $form.html(translated[0])
+      setup($form, translated[1].split('|'))
     })
   }
 
-  function setup ($form) {
+  function setup ($form, [name, format, options, remove]) {
     const $themes = $('#rainbows-themes')
     const $save = $('#save')
+
+    // The rows below aren't saved themselves. Their themes go in this hidden
+    // field, as JSON.
+    const $saved = $form.find('[name="themes"]')
 
     function addTheme (theme) {
       const $row = $(
@@ -29,47 +34,33 @@ define('admin/plugins/rainbows', ['alerts', 'translator'], function (alerts, tra
         '</div>'
       )
 
-      translator.translate('[[rainbows:admin.theme-name]]|[[rainbows:admin.theme-options]]|[[rainbows:admin.remove-theme]]').then(function (text) {
-        const [name, options, remove] = text.split('|')
-        $row.find('.rainbows-theme-name').attr({ placeholder: name, 'aria-label': name })
-        $row.find('.rainbows-theme-value').attr('aria-label', options)
-        $row.find('button').attr({ title: remove, 'aria-label': remove })
+      $row.find('.rainbows-theme-name').attr({ placeholder: name, 'aria-label': name, title: format }).val((theme && theme.name) || '')
+      $row.find('.rainbows-theme-value').attr('aria-label', options).val((theme && theme.value) || '')
+      $row.find('button').attr({ title: remove, 'aria-label': remove }).on('click', function () {
+        $row.remove()
+        storeThemes()
       })
-
-      $row.find('.rainbows-theme-name').val((theme && theme.name) || '')
-      $row.find('.rainbows-theme-value').val((theme && theme.value) || '')
-      $row.find('button').on('click', function () { $row.remove() })
 
       $themes.append($row)
     }
 
-    function fill (values) {
-      SWITCHES.forEach(function (key) {
-        $form.find('[data-key="' + key + '"]').prop('checked', !!values[key])
-      })
-      $form.find('[data-key="hueModifier"]').val(values.hueModifier)
-      $form.find('[data-key="lumModifier"]').val(values.lumModifier)
+    function storeThemes () {
+      const themes = []
 
-      $themes.empty()
-      ;(values.themes || []).forEach(addTheme)
-    }
-
-    function read () {
-      const values = {}
-
-      SWITCHES.forEach(function (key) {
-        values[key] = $form.find('[data-key="' + key + '"]').is(':checked')
-      })
-      values.hueModifier = $form.find('[data-key="hueModifier"]').val()
-      values.lumModifier = $form.find('[data-key="lumModifier"]').val()
-      values.themes = $themes.find('.rainbows-theme').toArray().map(function (row) {
-        return {
-          name: $(row).find('.rainbows-theme-name').val().trim(),
-          value: $(row).find('.rainbows-theme-value').val().trim()
+      $themes.find('.rainbows-theme').each(function () {
+        const $name = $(this).find('.rainbows-theme-name')
+        const theme = {
+          name: $name.val().trim(),
+          value: $(this).find('.rainbows-theme-value').val().trim()
         }
-      }).filter(theme => theme.name)
 
-      return values
+        // Empty rows are left out, but options need a name.
+        $name.val(theme.name).prop('required', !!theme.value)
+        if (theme.name) themes.push(theme)
+      })
+
+      // The change event tells NodeBB there are unsaved changes.
+      $saved.val(JSON.stringify(themes)).trigger('change')
     }
 
     $('#rainbows-add-theme').on('click', function () { addTheme() })
@@ -77,22 +68,25 @@ define('admin/plugins/rainbows', ['alerts', 'translator'], function (alerts, tra
     // Disable save until settings load, so we don't save blanks over them.
     $save.prop('disabled', true)
 
-    socket.emit('admin.settings.getRainbows', {}, function (err, values) {
+    settings.load('rainbows', $form, function (err, values) {
       if (err) return alerts.error(err)
 
-      fill(values)
+      let themes
+      try {
+        themes = JSON.parse(values.themes)
+      } catch (e) {}
+      ;(Array.isArray(themes) ? themes : []).forEach(addTheme)
+
       $save.prop('disabled', false)
     })
 
     $save.on('click', function (ev) {
       ev.preventDefault()
+      storeThemes()
 
-      if (!$form.get(0).reportValidity()) return
-
-      socket.emit('admin.settings.setRainbows', { settings: read() }, function (err, values) {
+      settings.save('rainbows', $form, function (err) {
         if (err) return alerts.error(err)
 
-        fill(values)
         alerts.success('[[rainbows:admin.saved]]')
       })
     })
