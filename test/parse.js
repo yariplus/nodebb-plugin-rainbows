@@ -36,11 +36,12 @@ describe('parse', function () {
   })
 
   it('leaves dividers alone', async function () {
-    for (const text of ['-=-=-=-=-', '=-=-=-=', '-=-=- Rules -=-=-', '-=-=a=-=-']) {
+    for (const text of ['-=-=-=-=-', '=-=-=-=', '-=-=- Rules -=-=-', '-=-=a=-=-', 'x ---===--- x', '-===-', '-==- Rules -==-', '-=--=--=-']) {
       assert.strictEqual(await render(text), '<p>' + text + '</p>\n')
     }
     assert.strictEqual(plain(await render('~[-=-=- Rules -=-=-]~(red)')), '<p><span class="rainbowified">-=-=- Rules -=-=-</span></p>\n')
     assert.strictEqual(plain(await render('-=(red)a -=-=- b=-')), '<p><span class="rainbowified">a -=-=- b</span></p>\n')
+    assert.strictEqual(plain(await render('---== a ==---')), '<p>--<span class="rainbowified">= a =</span>--</p>\n')
     assert.strictEqual(plain(await render('-=a=--=b=- -==[c]==-')), '<p><span class="rainbowified">a</span><span class="rainbowified">b</span> <span class="rainbowified">=[c]=</span></p>\n')
   })
 
@@ -525,6 +526,13 @@ describe('topic titles', function () {
       assert.deepStrictEqual(await create(title, content), { tid: 5, title, slug: '5/old', generatedTitle: 1 })
     }
 
+    assert.strictEqual((await create('~[Hi.', '~[Hi. All]~(red)')).title, 'Hi.')
+
+    // NodeBB drops the **-= here.
+    assert.strictEqual((await create('(red,blue)Hi all', '**-=(red,blue)Hi all=-** welcome')).title, 'Hi all')
+    assert.strictEqual((await create('(red)Hi.', '**-=(red)Hi. All=-**')).title, 'Hi.')
+    assert.strictEqual((await create('(red) Hi', '(red) Hi -=(red)all=-')).title, '(red) Hi')
+
     // With the marker on a line of its own
     assert.deepStrictEqual(
       await create('-=(red)', '-=(red)\n\nWelcome to **my** shop\nWe sell things=-'),
@@ -640,12 +648,12 @@ describe('hardening', function () {
     }
     let options = 0
 
-    for (let i = 0; i < 20000; i++) {
+    for (let i = 0; i < 30000; i++) {
       let text = ''
       for (let n = 1 + random(25); n > 0; n--) text += pieces[random(pieces.length)]
 
       // Dividers are left alone now.
-      if (/-=-=|=-=-/.test(text)) continue
+      if (/-=-=|=-=-|-=[-=]*=-/.test(text)) continue
 
       const expected = text.replace(oldPattern, oldContent)
       if (/-=\([^)]*red[^)]*\)[^\0]*=-/.test(text)) options++

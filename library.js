@@ -902,7 +902,11 @@ function closeTitle (title, content) {
   const start = text => unescape(text.slice(0, 200).replace(/<\/?[a-z][^>]*>/gi, '')).replace(/[*_`[\]\\\s]|\.\.\.$/g, '').slice(0, 10)
 
   for (const rainbow of findRainbows(maskMarkdown(content))) {
-    const opener = content.slice(rainbow.start, rainbow.contentStart)
+    let opener = content.slice(rainbow.start, rainbow.contentStart)
+    // NodeBB splits the text at four or more signs in a row, so of **-=(red)
+    // only the options are left.
+    if (opener.length > 2 && title.startsWith(opener.slice(2))) opener = opener.slice(2)
+
     const at = title.indexOf(opener, end)
     if (at === -1) continue
 
