@@ -887,8 +887,10 @@ exports.cleanNewTopic = async function (data) {
 // The title NodeBB would make from the post without any markers, or null if it
 // didn't make the title from the post. It can be a content warning too.
 function plainTitle (title, post) {
-  if (title === firstSentence(post)) return firstSentence(stripMarkdown(post)).trim()
-  if (title === firstSentence(tidy(post))) return firstSentence(tidy(remove(post))).trim()
+  const strip = /<\/[a-z]/i.test(post) ? remove : stripMarkdown
+
+  if (title === firstSentence(post)) return firstSentence(strip(post)).trim()
+  if (title === firstSentence(tidy(post))) return firstSentence(tidy(strip(post))).trim()
 
   return null
 }
