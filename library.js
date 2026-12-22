@@ -782,6 +782,31 @@ exports.parsePost = async function (data) {
   return data
 }
 
+// Up to NodeBB 4.16, a new post gets ready for other servers while it's still
+// on its way to the people reading the topic, and it's the same object, so they
+// got it without colours, or even with the markers. keepNewPost runs before
+// it's copied for each reader, and puts the html they should get next to it.
+// It can't change the content itself, or other servers would get that.
+const NEW_POST = Symbol('rainbows')
+
+exports.keepNewPost = async function (data) {
+  const pid = data && data.post && data.post.pid
+  if (!pid || topics.getNewPostDataForUser) return data
+
+  const saved = await posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
+  if (saved && usesColors(saved.sourceContent || saved.content)) {
+    data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
+  }
+
+  return data
+}
+
+exports.restoreNewPost = async function (data) {
+  if (data && data.post && data.post[NEW_POST]) data.post.content = data.post[NEW_POST]
+
+  return data
+}
+
 // The post's category. NodeBB doesn't always send the tid along (4.17 leaves
 // it out for the post a reply is to), but the result is cached for the whole
 // forum, so look it up.

@@ -52,7 +52,7 @@ Several lines, with colors that repeat every 12 characters:
     If you can trust yourself when all men doubt you,
     But make allowance for their doubting too;=-
 
-A theme, with a link in the middle. Links, images and embeds inside a rainbow keep working, and the colors carry on after them. NodeBB doesn't make a link of an address without a path right before `=-`, as in `-=https://example.com=-`, so write `~[https://example.com]~` there. Code is never colored, and `-=` or `=-` inside code or a divider like `-=-=-=-` is left alone:
+A theme, with a link in the middle. Links, images and embeds inside a rainbow keep working, and the colors carry on after them. NodeBB doesn't make a link of `-=https://example.com=-`, and before 4.4 not of any address right after `-=`, so write `~[https://example.com]~` there. Code is never colored, and `-=` or `=-` inside code or a divider like `-=-=-=-` is left alone:
 
     -=(theme:flutter)Here is a video in the middle of the rainbow
     https://youtu.be/ukCYa6BbyYA

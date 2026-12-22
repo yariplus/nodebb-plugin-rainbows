@@ -205,6 +205,22 @@ describe('posts', function () {
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
   })
 
+  it('sends new posts to readers with their colours', async function () {
+    forum.saved = { 11: { content: '-=hi=-' }, 12: { content: 'hi' }, 13: { content: 'hi', sourceContent: '-=hey=-' } }
+
+    // NodeBB gives each reader a copy of the post.
+    const send = async (pid, content) => {
+      const { post } = await lib.keepNewPost({ uidsTo: [alice], post: { pid, content } })
+      assert.strictEqual(post.content, content)
+      return (await lib.restoreNewPost({ uid: alice, post: { ...post } })).post.content
+    }
+
+    for (const content of ['hi', '-=hi=-']) assert.strictEqual(plain(await send(11, content)), '<span class="rainbowified">hi</span>')
+    assert.strictEqual(plain(await send(13, 'hey')), '<span class="rainbowified">hey</span>')
+    assert.strictEqual(await send(12, '<b>hi</b>'), '<b>hi</b>')
+    assert.ok(await lib.keepNewPost({}))
+  })
+
   it('only colours posts by moderators of their category, with or without a tid', withSettings({ postsModsOnly: 'on' }, async function () {
     const coloured = async postData => (await post({ content: '-=hi=-', ...postData })).includes('rainbowified')
 
