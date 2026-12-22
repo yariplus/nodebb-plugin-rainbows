@@ -488,6 +488,11 @@ describe('topic titles', function () {
     delete topic.rainbowTitle
     assert.ok(!JSON.stringify(topic).includes('-='), JSON.stringify(topic))
 
+    // NodeBB 4.13 escapes = in these.
+    const metaTags = [{ content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }]
+    await lib.parseController({ templateData: { tid: 1, title }, res: { locals: { metaTags } } })
+    assert.deepStrictEqual(metaTags, [{ content: 'A = b' }, { content: 1 }])
+
     // One that already went through cleanTopics keeps its colours.
     const list = await page({ topics: [await clean({ tid: 1, title })] })
     assert.strictEqual(plain(list.topics[0].rainbowTitle), colouredTitle)
@@ -500,6 +505,9 @@ describe('topic titles', function () {
     const compose = async data => (await lib.parseController({ templateData: { template: { compose: true }, topicTitle: title, ...data } })).templateData.topicTitle
     assert.strictEqual(await compose({}), 'A & B <ok>')
     assert.strictEqual(await compose({ isTopicOrMain: true }), title)
+
+    const { templateData } = await lib.parseController({ templateData: { template: { compose: true }, titleLabel: '[[topic:composer.replying-to, "-=(red&#44;blue)Hi=- all"]]' } })
+    assert.strictEqual(templateData.titleLabel, '[[topic:composer.replying-to, "Hi all"]]')
 
     assert.strictEqual((await lib.cleanComposer({ title, isMain: false })).title, 'A & B <ok>')
     assert.strictEqual((await lib.cleanComposer({ title, isMain: true })).title, title)

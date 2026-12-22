@@ -1026,7 +1026,7 @@ exports.cleanNotification = async function (data) {
   return data
 }
 
-// The templates write = as &#x3D;
+// The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.
 const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-')
 
 exports.cleanEmail = async function (data) {
@@ -1237,7 +1237,7 @@ exports.parseController = async function (data) {
     const metaTags = data.res && data.res.locals && data.res.locals.metaTags
     if (Array.isArray(metaTags)) {
       metaTags.forEach((tag) => {
-        if (tag && typeof tag.content === 'string') tag.content = stripText(tag.content)
+        if (tag && typeof tag.content === 'string') tag.content = stripText(readEquals(tag.content))
       })
     }
 
@@ -1247,10 +1247,12 @@ exports.parseController = async function (data) {
     if (forker && forker.forkedFromTitle) forker.forkedFromTitle = stripText(forker.forkedFromTitle)
   }
 
-  // The full page composer, when replying or editing a reply. For a new topic
-  // or a first post, this is the title being edited.
-  if (templateData.template && templateData.template.compose && !templateData.isTopicOrMain && templateData.topicTitle) {
-    templateData.topicTitle = stripText(templateData.topicTitle)
+  // The full page composer. For a new topic or a first post, topicTitle is the
+  // title being edited.
+  if (templateData.template && templateData.template.compose) {
+    if (!templateData.isTopicOrMain && templateData.topicTitle) templateData.topicTitle = stripText(templateData.topicTitle)
+    // The heading, on NodeBB 4.9 to 4.13
+    if (typeof templateData.titleLabel === 'string') templateData.titleLabel = stripText(templateData.titleLabel)
   }
 
   // Titles also show up in teasers, profiles, search results, etc. We don't
