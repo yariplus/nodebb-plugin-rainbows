@@ -701,6 +701,12 @@ describe('topic titles', function () {
     assert.strictEqual(await search('<p>-=(red,blue)big <b>sale</b> &amp; more=- today <code>-=a=-</code> ~[now]~(red,bg:black)</p>'), '<p>big <b>sale</b> &amp; more today <code>-=a=-</code> now</p>')
     const long = 'word '.repeat(6000)
     assert.strictEqual(await search('-=' + long + '=-'), long)
+
+    // Up to NodeBB 4.13 the search page translates these.
+    for (const text of ['-=[[a:b, c]]=-', '~[ [[a:b, c]] ]~', '[-=[a:b, c]=-]', '-=[=--=[a:b, c]]=-']) {
+      assert.ok(!/\[\[|\]\]/.test(await search(text)), text)
+    }
+    assert.strictEqual(await search('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
   })
 })
 

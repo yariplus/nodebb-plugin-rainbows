@@ -737,9 +737,14 @@ exports.parseChat = async function (data) {
 const rainbowSpan = /<span class="rainbowified"(?: style="background-color:#?\w+")?>((?:[^<]|<span style="color:#[\da-f]{6}">[^<]*<\/span>)*)<\/span>/g
 const colourSpan = /<span style="color:#[\da-f]{6}">([^<]*)<\/span>/g
 
-// Take the spans parse added back out of html, leaving the text.
+// Take the spans parse added back out of html, leaving the text. NodeBB escapes
+// [[ in posts, since that starts a translation token, but couldn't see one with
+// a span around each bracket.
 function uncolour (html) {
-  return html.replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
+  return html
+    .replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
+    .replace(/\[\[/g, '&lsqb;&lsqb;')
+    .replace(/\]\]/g, '&rsqb;&rsqb;')
 }
 
 // The latest message in the chat list isn't parsed, so just take the markers
