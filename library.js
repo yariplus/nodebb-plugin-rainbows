@@ -19,7 +19,7 @@ const slugify = NodeBB('./src/slugify')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
-const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
+const { isColor, isRainbowColour, findRainbows, mask, makesBrackets, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
 
 // name -> theme options, as saved
 let themes = Object.create(null)
@@ -515,7 +515,12 @@ function freeLinks (text) {
   return result + text.slice(last)
 }
 
-function parse (text) {
+// Up to 4.13 NodeBB escapes [[ and ]] in the html of a post, since it translates
+// its pages. Its hook runs after ours, and with a span around each bracket it
+// wouldn't see them, but they'd be back once something takes the spans out. So
+// with isPost, two brackets always go in one span, and a rainbow that starts or
+// ends between two is left as it is.
+function parse (text, isPost) {
   if (!text) return text
 
   text = freeLinks(String(text))
@@ -533,11 +538,16 @@ function parse (text) {
   let result = ''
   let last = 0
   let r = 0
+  // The last character before the rainbow
+  let previous = ''
 
   // Build the string by hand: using String.replace here would expand $',
   // $` and $& in user content (see #24).
   rainbows.forEach((rainbow) => {
     let html = text.slice(rainbow.start, rainbow.end)
+
+    if (rainbow.start > last) previous = text[rainbow.start - 1]
+    const splitsBrackets = isPost && (makesBrackets(previous, text[rainbow.contentStart]) || makesBrackets(text[rainbow.contentEnd - 1], text[rainbow.end]))
 
     // Each run of characters between tags needs its own spans, so a rainbow
     // with more tags in it than spans left can't fit.
@@ -547,10 +557,11 @@ function parse (text) {
     while (r < ranges.length && ranges[r][0] < rainbow.end) { tags++; r++ }
 
     const fits = budget > 0 && tags < budget
-    const prepared = fits ? prepare(text, rainbow, ranges, firstRange) : undefined
+    const prepared = splitsBrackets ? null : fits ? prepare(text, rainbow, ranges, firstRange) : undefined
+    previous = text[(prepared === null ? rainbow.end : rainbow.contentEnd) - 1]
 
     if (prepared !== null) {
-      const coloured = prepared ? render(prepared, perColour) : null
+      const coloured = prepared ? render(prepared, perColour, isPost) : null
 
       if (coloured && coloured.spans <= budget) {
         html = coloured.html
@@ -613,7 +624,7 @@ function prepare (text, rainbow, ranges, r) {
 
 // Write the html for one rainbow, sharing each colour between perColour
 // characters. Returns { html, spans }.
-function render ({ options, ownColors, tokens, characters, vis }, perColour) {
+function render ({ options, ownColors, tokens, characters, vis }, perColour, joinBrackets) {
   const steps = Math.ceil(characters / perColour)
 
   // Number of colour steps before the gradient repeats.
@@ -638,6 +649,7 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour) {
   let step = -1 // colour step of the open colour span, or -1
   let space = '' // whitespace not written yet
   let offset = 0
+  let previous = '' // the character before this one, if nothing's in between
 
   const closeColour = () => {
     if (step !== -1) html += '</span>'
@@ -655,7 +667,7 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour) {
         inRun = true
       }
 
-      const at = Math.floor(offset / perColour)
+      const at = joinBrackets && makesBrackets(previous, token.text) ? step : Math.floor(offset / perColour)
 
       if (at !== step) {
         closeColour()
@@ -677,6 +689,8 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour) {
       inRun = false
       html += token.text
     }
+
+    previous = token.type === 'character' ? token.text : ''
   })
 
   closeColour()
@@ -737,14 +751,9 @@ exports.parseChat = async function (data) {
 const rainbowSpan = /<span class="rainbowified"(?: style="background-color:#?\w+")?>((?:[^<]|<span style="color:#[\da-f]{6}">[^<]*<\/span>)*)<\/span>/g
 const colourSpan = /<span style="color:#[\da-f]{6}">([^<]*)<\/span>/g
 
-// Take the spans parse added back out of html, leaving the text. NodeBB escapes
-// [[ in posts, since that starts a translation token, but couldn't see one with
-// a span around each bracket.
+// Take the spans parse added back out of html, leaving the text.
 function uncolour (html) {
-  return html
-    .replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
-    .replace(/\[\[/g, '&lsqb;&lsqb;')
-    .replace(/\]\]/g, '&rsqb;&rsqb;')
+  return html.replace(rainbowSpan, (match, inner) => inner.replace(colourSpan, (span, text) => text))
 }
 
 // The latest message in the chat list isn't parsed, so just take the markers
@@ -799,7 +808,7 @@ exports.parsePost = async function (data) {
     allowed = await canColor(postData.uid, await getCid(postData))
   }
 
-  postData.content = allowed ? parse(postData.content) : remove(postData.content)
+  postData.content = allowed ? parse(postData.content, true) : remove(postData.content)
 
   return data
 }

@@ -209,6 +209,27 @@ describe('posts', function () {
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
   })
 
+  it('lets NodeBB escape translation tokens in rainbows', async function () {
+    // What's left after NodeBB escapes them and something takes the tags out.
+    const text = async content => (await post({ content })).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;').replace(/<[^>]*>/g, '')
+    const long = 'long text '.repeat(400)
+
+    assert.strictEqual(await text('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
+    assert.strictEqual(await text('~[See [[a:b, c]]]~(red)'), 'See &lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
+    assert.strictEqual(await text('-=[[[a:b, c]]]=-'), '&lsqb;&lsqb;[a:b, c&rsqb;&rsqb;]')
+    for (const shift of ['', 'x', 'xy', 'xyz']) {
+      assert.strictEqual(await text('-=' + shift + ' [[a:b, c]] ' + long + '=-'), shift + ' &lsqb;&lsqb;a:b, c&rsqb;&rsqb; ' + long)
+    }
+    // Rainbows that start or end between two brackets
+    for (const content of ['[-=[a:b, c]=-]', '-=[=--=[a:b, c]]=-', '[~[[a:b, c]]~]', '-=[[a:b, c]=--=]=-', '[-=red=--=[a:b, c]=-]']) {
+      assert.ok(!/\[\[.*\]\]/.test(await text(content)), content)
+    }
+
+    const html = await post({ content: '-=[ok] [[no]]=- [-=x=-]' })
+    assert.strictEqual(html.match(/style="color/g).length, 9)
+    assert.ok(html.includes('>[[</span>') && html.includes('>]]</span>') && html.endsWith(']') && !html.includes('-='))
+  })
+
   it('leaves code alone in the text versions of posts', async function () {
     // Run our hooks in their order, with NodeBB's own in between.
     const core = { priority: 10, method: async data => ({ ...data, postData: { ...data.postData, content: data.postData.content.replace(/<[^>]*>/g, '') } }) }
@@ -701,12 +722,6 @@ describe('topic titles', function () {
     assert.strictEqual(await search('<p>-=(red,blue)big <b>sale</b> &amp; more=- today <code>-=a=-</code> ~[now]~(red,bg:black)</p>'), '<p>big <b>sale</b> &amp; more today <code>-=a=-</code> now</p>')
     const long = 'word '.repeat(6000)
     assert.strictEqual(await search('-=' + long + '=-'), long)
-
-    // Up to NodeBB 4.13 the search page translates these.
-    for (const text of ['-=[[a:b, c]]=-', '~[ [[a:b, c]] ]~', '[-=[a:b, c]=-]', '-=[=--=[a:b, c]]=-']) {
-      assert.ok(!/\[\[|\]\]/.test(await search(text)), text)
-    }
-    assert.strictEqual(await search('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
   })
 })
 
