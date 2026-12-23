@@ -649,7 +649,9 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
   let step = -1 // colour step of the open colour span, or -1
   let space = '' // whitespace not written yet
   let offset = 0
-  let previous = '' // the character before this one, if nothing's in between
+  // The end of the character before this one, if nothing's in between. A
+  // bracket can be one character with an accent, or with a sign before it.
+  let previous = ''
 
   const closeColour = () => {
     if (step !== -1) html += '</span>'
@@ -667,7 +669,7 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
         inRun = true
       }
 
-      const at = joinBrackets && makesBrackets(previous, token.text) ? step : Math.floor(offset / perColour)
+      const at = joinBrackets && makesBrackets(previous, token.text[0]) ? step : Math.floor(offset / perColour)
 
       if (at !== step) {
         closeColour()
@@ -690,7 +692,7 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
       html += token.text
     }
 
-    previous = token.type === 'character' ? token.text : ''
+    previous = token.type === 'character' ? token.text.slice(-1) : ''
   })
 
   closeColour()

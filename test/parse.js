@@ -225,6 +225,16 @@ describe('posts', function () {
       assert.ok(!/\[\[.*\]\]/.test(await text(content)), content)
     }
 
+    // U+0600 and an accent make one character with the bracket next to them.
+    assert.strictEqual(await text('-=\u0600[[a:b, c]]\u0301=-'), '\u0600&lsqb;&lsqb;a:b, c&rsqb;&rsqb;\u0301')
+
+    const parts = ['[', '[', '[', ']', ']', ']', 'a', ' ', '-=', '=-', '~[', ']~', '(red)', '&amp;', '\u0600', '\u0301', '\u200d', '\ufe0f', '\ud83d\ude00', '\ud83c\uddf3', '\u1100', '\u0e33', '\r\n']
+    for (let i = 0; i < 20000; i++) {
+      const content = '-=' + Array.from({ length: 3 + i % 12 }, (x, j) => parts[Math.floor(Math.random() * parts.length)]).join('') + '=-'
+      const plain = await text(content)
+      assert.ok(!/\[\[/.test(plain) && !/\]\]/.test(plain), JSON.stringify(content))
+    }
+
     const html = await post({ content: '-=[ok] [[no]]=- [-=x=-]' })
     assert.strictEqual(html.match(/style="color/g).length, 9)
     assert.ok(html.includes('>[[</span>') && html.includes('>]]</span>') && html.endsWith(']') && !html.includes('-='))
