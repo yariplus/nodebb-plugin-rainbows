@@ -201,12 +201,68 @@ describe('posts', function () {
     await lib.onLoad({ router: {} })
   })
 
-  it('colours posts, but not text versions and posts for other servers', async function () {
+  it('colours posts, but not posts for other servers', async function () {
     assert.ok((await post({ content: '-=hi=-' })).includes('rainbowified'))
-    for (const type of ['plaintext', 'activitypub.note', 'activitypub.article']) {
+    for (const type of ['activitypub.note', 'activitypub.article']) {
       assert.strictEqual(await post({ content: '<p>-=hi=- <code>-=a=-</code></p>' }, type), '<p>hi <code>-=a=-</code></p>')
     }
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
+  })
+
+  it('lets no translation tokens through that NodeBB would have escaped', async function () {
+    const escape = async (content, type) => (await lib.escapeBrackets({ postData: { content }, type })).postData.content
+    // What's left after NodeBB escapes them and something takes the spans out.
+    const text = async content => (await escape(await post({ content }))).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;').replace(/<[^>]*>/g, '')
+    const shown = html => html.replace(/&lsqb;/g, '[').replace(/&rsqb;/g, ']')
+
+    try {
+      forum.version = '4.13.0'
+      await lib.onLoad({ router: {} })
+
+      assert.strictEqual(await text('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
+      assert.strictEqual(await text('[[a]] -=[b] [ [=-'), '&lsqb;&lsqb;a&rsqb;&rsqb; [b] [ [')
+      // The spans don't have to be ours, and code for editing isn't html.
+      const typed = '[<span class="rainbowified">[a:b, c]</span>]'
+      assert.strictEqual(await escape(typed), '&lsqb;<span class="rainbowified">&lsqb;a:b, c&rsqb;</span>&rsqb;')
+      assert.strictEqual(await escape(typed, 'markdown'), typed)
+
+      assert.strictEqual(await escape('[<span title="[[">[</span>[<span>['), '&lsqb;<span title="[[">&lsqb;</span>&lsqb;<span>&lsqb;')
+      const long = '[<span>'.repeat(20000)
+      assert.strictEqual((await escape(long + '[')).length, long.length + 5 * 20000 + 6)
+
+      // U+0600 and U+0301 make one character with the bracket next to them.
+      const parts = ['[', '[', '[', ']', ']', ']', 'a', ' ', '-=', '=-', '~[', ']~', '(red)', '&amp;', '\u0600', '\u0301', '\u200d', '\ufe0f', '\ud83d\ude00', '\ud83c\uddf3', '\u1100', '\u0e33', '\r\n', 'word '.repeat(400)]
+      for (let i = 0; i < 1000; i++) {
+        const content = '-=' + Array.from({ length: 3 + i % 12 }, (x, j) => parts[Math.floor(Math.random() * parts.length)]).join('') + '=-'
+        const plain = await text(content)
+        assert.ok(!/\[\[|\]\]/.test(plain), JSON.stringify(content))
+        assert.strictEqual(shown(plain), (await post({ content })).replace(/<[^>]*>/g, ''))
+      }
+    } finally {
+      forum.version = '4.17.1'
+      await lib.onLoad({ router: {} })
+    }
+
+    // Newer versions don't translate their pages.
+    const html = await post({ content: '-=[[a:b, c]]=-' })
+    assert.strictEqual(await escape(html), html)
+  })
+
+  it('leaves code alone in the text versions of posts', async function () {
+    // Run our hooks in their order, with NodeBB's own in between.
+    const core = { priority: 10, method: async data => ({ ...data, postData: { ...data.postData, content: data.postData.content.replace(/<[^>]*>/g, '') } }) }
+    const hooks = require('../plugin.json').hooks
+      .filter(({ hook }) => hook === 'filter:parse.post')
+      .map(({ method, priority }) => ({ priority, method: lib[method] }))
+      .concat(core)
+      .sort((a, b) => a.priority - b.priority)
+
+    let data = { postData: { content: '<p>-=(red)hi=- <code>i -= 1; x=-2</code></p>' }, type: 'plaintext' }
+    for (const { method } of hooks) data = await method(data)
+    assert.strictEqual(data.postData.content, 'hi i -= 1; x=-2')
+
+    const coloured = await lib.cleanPlaintext({ postData: { content: '-=hi=-' }, type: 'default' })
+    assert.strictEqual(coloured.postData.content, '-=hi=-')
   })
 
   it('sends new posts to readers with their colours', async function () {
@@ -254,6 +310,21 @@ describe('posts', function () {
     }
   }))
 
+  it('does not cut off flagged chat messages after a few letters', async function () {
+    // NodeBB does this with the html.
+    const notify = async (message) => {
+      forum.messages[7] = message
+      const html = await lib.parseRaw(message)
+      const bodyLong = html.length > 500 ? html.slice(0, 497) + '...' : html
+      return (await lib.cleanNotification({ data: { type: 'new-message-flag', nid: 'flag:message:7:2', bodyLong } })).data.bodyLong
+    }
+
+    assert.strictEqual(await notify('-=You are a terrible person and I will find you=- **now**'), '<p>You are a terrible person and I will find you <strong>now</strong></p>\n')
+    assert.strictEqual(await notify('-=Hi=-'), 'Hi')
+    assert.strictEqual(await notify('-=(red,blue)' + 'word '.repeat(200) + '=-'), ('<p>' + 'word '.repeat(200)).slice(0, 497) + '...')
+    assert.strictEqual(await notify('word '.repeat(200)), 'word '.repeat(200).slice(0, 497) + '...')
+  })
+
   it('keeps the post cache when everybody may use colours', async function () {
     const before = forum.resets
     await lib.onGroupChange({ groupNames: ['administrators'], uid: bob })
@@ -282,6 +353,7 @@ describe('posts', function () {
 
 describe('link previews', function () {
   const hook = (id, priority = 10) => ({ id, priority })
+  const plaintext = hook('nodebb-plugin-rainbows', 9)
   const rainbows = () => hook('nodebb-plugin-rainbows', 100)
   const preview = () => hook('nodebb-plugin-link-preview')
 
@@ -298,8 +370,8 @@ describe('link previews', function () {
 
   it('runs before link previews, after mentions, and before the html is cleaned', async function () {
     assert.strictEqual(
-      await order([hook('nodebb-plugin-markdown', 5), preview(), hook('nodebb-plugin-mentions'), hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]),
-      'markdown mentions rainbows link-preview core camo'
+      await order([hook('nodebb-plugin-markdown', 5), plaintext, preview(), hook('nodebb-plugin-mentions'), hook('core'), hook('nodebb-plugin-camo', 100), rainbows()]),
+      'markdown rainbows mentions rainbows link-preview core camo'
     )
     assert.strictEqual(await order([hook('nodebb-plugin-mentions'), preview(), rainbows()]), 'mentions rainbows link-preview')
   })
@@ -380,9 +452,9 @@ describe('cleaning titles', function () {
     assert.strictEqual(await notify('~&lsqb;&lsqb;Guide] How to post]~(red&#44;blue)'), '[[notifications:x, bob, [Guide] How to post]]')
     assert.strictEqual(await notify('~&lsqb;&lsqb;a] &lsqb;&lsqb;b&rsqb;&rsqb;]~'), '[[notifications:x, bob, [a] &lsqb;&lsqb;b&rsqb;&rsqb;]]')
 
-    // A bracket at the end doesn't run into the ones of the token.
-    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
-    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated&rsqb;]]')
+    // A bracket at the end, next to the ones of the token
+    assert.strictEqual(await notify('~[Rules [updated&rsqb;&rsqb;~'), '[[notifications:x, bob, Rules [updated]]]')
+    assert.strictEqual(await notify('-=Rules [updated]=-'), '[[notifications:x, bob, Rules [updated]]]')
     assert.strictEqual(await notify('Rules [updated]'), '[[notifications:x, bob, Rules [updated]]]')
     assert.strictEqual(await notify('-=Use=- [[x]]'), '[[notifications:x, bob, Use [[x]]]]')
   })
@@ -396,6 +468,19 @@ describe('cleaning titles', function () {
   it('takes the markers out of titles in emails, where = is escaped', async function () {
     const { html } = await lib.cleanEmail({ html: '<a>-&#x3D;(red,blue)Hi&#x3D;- a &#x3D; b</a>' })
     assert.strictEqual(html, '<a>Hi a &#x3D; b</a>')
+  })
+
+  it('does not pair up code from different topics in digests', async function () {
+    for (const template of ['digest', 'notification']) {
+      const email = { template, subject: 'About -=Hi=-', html: '<p>Why does i -&#x3D; 1 fail?</p><p>I set x&#x3D;-2</p>', plaintext: 'Why does i -= 1 fail?\n\nI set x=-2' }
+      assert.deepStrictEqual(await lib.cleanEmail({ ...email }), { ...email, subject: 'About Hi' })
+    }
+  })
+
+  it('takes markers out of the title in emails about queued posts', async function () {
+    const email = await lib.cleanEmail({ template: 'notification', html: '<p>-=(red)Sale=-</p><p><code>i -= 1; x=-2</code></p>', plaintext: '-=(red)Sale=-\n\ni -= 1; x=-2', _raw: { notification: { type: 'post-queue' } } })
+    assert.strictEqual(email.html, '<p>Sale</p><p><code>i -= 1; x=-2</code></p>')
+    assert.strictEqual(email.plaintext, 'Sale\n\ni -= 1; x=-2')
   })
 
   it('leaves code in the text version of emails alone', async function () {
@@ -412,15 +497,38 @@ describe('cleaning titles', function () {
   it('takes the markers out of posts in notifications', async function () {
     const { data } = await lib.cleanNotification({ data: { bodyLong: '<p>-=(red,blue)hello=- <code>-=a=-</code> ~[you]~ -&#x3D;x&#x3D;-</p>' } })
     assert.strictEqual(data.bodyLong, '<p>hello <code>-=a=-</code> you x</p>')
+
+    // NodeBB sends an email right away if this is over 1000 characters.
+    const text = 'Are you coming to the party on Saturday?'
+    const chat = await lib.cleanNotification({ data: { type: 'new-chat', bodyLong: '<p>' + await lib.parseRaw('-=' + text + '=-') + '</p>' } })
+    assert.strictEqual(chat.data.bodyLong, '<p>' + text + '</p>')
   })
 
-  it('makes html of posts that NodeBB puts in notifications as they were typed', async function () {
+  it('keeps code whole when NodeBB puts a post in a notification as it is saved', async function () {
+    const clean = async (saved, bodyLong = saved.content) => {
+      forum.saved = { 1: saved }
+      return (await lib.cleanNotification({ data: { pid: 1, bodyLong } })).data.bodyLong
+    }
+
     const content = '-=(red,blue)Hi=- **you** `-=a=-`\n\n```\n<b> i -= 1;\nx=-2;\n```'
     const html = '<p>Hi <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
-    forum.saved = { 1: { content } }
+    assert.strictEqual(await clean({ content, markdown: true }), html)
+    // Already coloured
+    assert.strictEqual(await clean({ content, markdown: true }, html.replace('Hi', await lib.parseRaw('-=(red,blue)Hi=-'))), html)
 
-    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: content } })).data.bodyLong, html)
-    assert.strictEqual((await lib.cleanNotification({ data: { pid: 1, bodyLong: html } })).data.bodyLong, html)
+    // An edited post, with the old one in the cache
+    forum.cached = { 1: '<p>old</p>' }
+    assert.strictEqual(await clean({ content, markdown: true }), html)
+
+    // Posts from other servers, and from composers that write html
+    const code = '<p>Run <code>i -= 1; x=-2</code> <strong>twice</strong></p>'
+    assert.strictEqual(await clean({ content: code }), code)
+    assert.strictEqual(await clean({ content: code, sourceContent: 'Run `i -= 1; x=-2` **twice**', markdown: true }), code + '\n')
+
+    // Posts by members who can't use colours
+    await withSettings({ postsModsOnly: 'on' }, async () => {
+      assert.strictEqual(await clean({ content, markdown: true }), html)
+    })()
   })
 
   it('never leaves a title empty', async function () {
@@ -517,9 +625,10 @@ describe('topic titles', function () {
     assert.ok(!JSON.stringify(topic).includes('-='), JSON.stringify(topic))
 
     // NodeBB 4.13 escapes = in these.
-    const metaTags = [{ content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }]
+    const code = 'Type -=text=- for colours'
+    const metaTags = [{ name: 'title', content: '-&#x3D;(red,blue)A&#x3D;- = b' }, { content: 1 }, { name: 'description', content: code }, { property: 'og:description', content: code }]
     await lib.parseController({ templateData: { tid: 1, title }, res: { locals: { metaTags } } })
-    assert.deepStrictEqual(metaTags, [{ content: 'A = b' }, { content: 1 }])
+    assert.deepStrictEqual(metaTags, [{ name: 'title', content: 'A = b' }, { content: 1 }, { name: 'description', content: code }, { property: 'og:description', content: code }])
 
     // One that already went through cleanTopics keeps its colours.
     const list = await page({ topics: [await clean({ tid: 1, title })] })
@@ -629,6 +738,14 @@ describe('topic titles', function () {
     const { result } = await lib.cleanSearch({ result: { posts: [{ topic: { title } }, null] } })
     assert.strictEqual(result.posts[0].topic.title, 'A & B <ok>')
     await lib.cleanSearch({ result: {} })
+  })
+
+  it('leaves posts in search results without colours, since NodeBB highlights words there', async function () {
+    const search = async content => (await lib.cleanSearch({ result: { posts: [{ content: await lib.parseRaw(content) }] } })).result.posts[0].content
+
+    assert.strictEqual(await search('<p>-=(red,blue)big <b>sale</b> &amp; more=- today <code>-=a=-</code> ~[now]~(red,bg:black)</p>'), '<p>big <b>sale</b> &amp; more today <code>-=a=-</code> now</p>')
+    const long = 'word '.repeat(6000)
+    assert.strictEqual(await search('-=' + long + '=-'), long)
   })
 })
 

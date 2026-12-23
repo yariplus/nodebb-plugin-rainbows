@@ -11,6 +11,8 @@
 		{ "hook": "filter:settings.get",       "method": "getSettings" },
 		{ "hook": "filter:parse.raw",          "method": "parseRaw", "priority": 100 },
 		{ "hook": "filter:parse.post",         "method": "parsePost", "priority": 100 },
+		{ "hook": "filter:parse.post",         "method": "cleanPlaintext", "priority": 9 },
+		{ "hook": "filter:parse.post",         "method": "escapeBrackets", "priority": 1000 },
 		{ "hook": "filter:sockets.sendNewPostToUids", "method": "keepNewPost" },
 		{ "hook": "filter:sockets.sendNewPostToUid", "method": "restoreNewPost" },
 		{ "hook": "filter:parse.signature",    "method": "parseSignature", "priority": 100 },

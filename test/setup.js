@@ -32,10 +32,15 @@ const forum = {
   topics: {},
   // pid -> cid
   posts: {},
-  // pid -> what's in the database
+  // pid -> what's in the database, with markdown: true if that's markdown
   saved: {},
+  // mid -> text of a chat message
+  messages: {},
+  // pid -> html in the post cache
+  cached: {},
   // cid -> groups that moderate it
   modGroups: { 1: [], 2: ['helpers'] },
+  version: '4.17.1',
   // How many times the post cache was cleared
   resets: 0
 }
@@ -69,9 +74,9 @@ const stubs = {
   './src/posts/cache': { reset () { forum.resets++ } },
   './src/plugins': {
     loadedHooks: {},
-    // Only for filter:parse.raw
     hooks: { fire: async (hook, text) => require('../library').parseRaw(markdown.render(text)) }
   },
+  './src/messaging': { getMessageField: async mid => forum.messages[mid] },
   './src/user': {
     isAdminOrGlobalMod: async () => false,
     isModerator: async (uid, cid) => uid === alice && String(cid) === '1',
@@ -81,8 +86,11 @@ const stubs = {
   './src/posts': {
     getCidByPid: async pid => forum.posts[pid],
     getPostFields: async pid => ({ uid: bob, tid: 1, ...forum.saved[pid] }),
+    clearCachedPost (pid) { delete forum.cached[pid] },
     parsePost: async (postData) => {
+      if (forum.cached[postData.pid]) return { ...postData, content: forum.cached[postData.pid] }
       postData.content = postData.sourceContent || postData.content
+      if (postData.markdown) postData.content = markdown.render(postData.content)
       return (await require('../library').parsePost({ postData, type: 'default' })).postData
     }
   },
@@ -95,6 +103,7 @@ const stubs = {
     topics: { filterTids: async (privilege, tids) => tids }
   },
   './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
+  nconf: { get: () => forum.version },
   validator: require('validator'),
   sbd: require('sbd'),
   pretty: require('pretty')

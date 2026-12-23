@@ -8,6 +8,7 @@ const user = NodeBB('./src/user')
 const topics = NodeBB('./src/topics')
 const posts = NodeBB('./src/posts')
 const groups = NodeBB('./src/groups')
+const messaging = NodeBB('./src/messaging')
 const privileges = NodeBB('./src/privileges')
 const plugins = NodeBB('./src/plugins')
 const postCache = NodeBB('./src/posts/cache')
@@ -15,6 +16,7 @@ const pubsub = NodeBB('./src/pubsub')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
 const routeHelpers = NodeBB('./src/routes/helpers')
 const slugify = NodeBB('./src/slugify')
+const nconf = NodeBB('nconf')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
@@ -44,11 +46,18 @@ const defaultSettings = {
   lumModifier: '40'
 }
 
+// Whether this is NodeBB 4.0 to 4.13
+let translatesPages = false
+
 // The switches (true/false) and modifiers (numbers) in use
 let settings = {}
 
 // Max topics per colorTopics socket call.
 const MAX_TOPICS = 100
+
+// Max length of the html of a chat message in a notification about a flag, as
+// in NodeBB.
+const MAX_FLAGGED = 500
 
 // Max length of text the composer dialog can preview.
 const MAX_PREVIEW = 2000
@@ -57,6 +66,9 @@ exports.onLoad = async function ({ app, router }) {
   await migrateSettings()
   await loadSettings()
   runBeforeLinkPreview()
+
+  const [major, minor] = String(nconf.get('version')).split('.').map(Number)
+  translatesPages = major === 4 && minor < 14
 
   // A few places in NodeBB send titles as saved and have no hook for them, so
   // strip the markers from the response on the way out.
@@ -107,7 +119,7 @@ let linkPreviews = false
 function runBeforeLinkPreview () {
   const hooks = plugins.loadedHooks['filter:parse.post'] || []
   const preview = hooks.find(hook => hook.id === 'nodebb-plugin-link-preview')
-  const rainbows = hooks.find(hook => hook.id === 'nodebb-plugin-rainbows')
+  const rainbows = hooks.find(hook => hook.id === 'nodebb-plugin-rainbows' && hook.priority === 100)
 
   linkPreviews = !!(preview && rainbows)
   if (!linkPreviews || hooks.indexOf(rainbows) < hooks.indexOf(preview)) return
@@ -757,6 +769,14 @@ exports.parseSignature = async function (data) {
   return data
 }
 
+// The text of a post for topic lists and digests. This runs before NodeBB's own
+// hook, which takes the tags out, so that code can still be told apart.
+exports.cleanPlaintext = async function (data) {
+  if (data.type === 'plaintext' && data.postData) data.postData.content = remove(data.postData.content)
+
+  return data
+}
+
 exports.parsePost = async function (data) {
   const { postData, type } = data
 
@@ -765,9 +785,12 @@ exports.parsePost = async function (data) {
   // Raw source requested (e.g. for editing), leave the markers in.
   if (type === 'markdown') return data
 
+  // Done in cleanPlaintext. Any markers left are code.
+  if (type === 'plaintext') return data
+
   // NodeBB takes styles out of posts it sends to other servers, so colouring
   // those would only leave a useless span around every letter.
-  if (type === 'plaintext' || /^activitypub\./.test(type)) {
+  if (/^activitypub\./.test(type)) {
     postData.content = remove(postData.content)
     return data
   }
@@ -779,6 +802,26 @@ exports.parsePost = async function (data) {
   }
 
   postData.content = allowed ? parse(postData.content) : remove(postData.content)
+
+  return data
+}
+
+// Up to 4.13 NodeBB translates its pages, so it escapes [[ and ]] in posts. It
+// can't see them with spans in between, but some pages take the spans out later.
+// So escape those here. This runs after the hook that NodeBB cleans html in,
+// since that turns entities back into characters.
+const SPLIT_LEFT = /\[(?:(?:<\/?span\b[^<>]*>)+\[)+/g
+const SPLIT_RIGHT = /\](?:(?:<\/?span\b[^<>]*>)+\])+/g
+const escapeOutsideTags = (html, bracket, entity) => html.split(/(<[^<>]*>)/).map((part, i) => i % 2 ? part : part.replace(bracket, entity)).join('')
+
+exports.escapeBrackets = async function (data) {
+  const { postData, type } = data
+
+  if (translatesPages && type !== 'markdown' && postData && postData.content) {
+    postData.content = String(postData.content)
+      .replace(SPLIT_LEFT, match => escapeOutsideTags(match, '[', '&lsqb;'))
+      .replace(SPLIT_RIGHT, match => escapeOutsideTags(match, ']', '&rsqb;'))
+  }
 
   return data
 }
@@ -796,8 +839,8 @@ exports.keepNewPost = async function (data) {
   const pid = data && data.post && data.post.pid
   if (!pid || topics.getNewPostDataForUser) return data
 
-  const saved = await posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
-  if (saved) data.post[NEW_POST] = (await posts.parsePost({ ...saved, pid })).content
+  const saved = await getSaved(pid)
+  if (saved) data.post[NEW_POST] = await parseSaved(pid, saved)
 
   return data
 }
@@ -807,6 +850,10 @@ exports.restoreNewPost = async function (data) {
 
   return data
 }
+
+// A post as it's saved, and the html for that.
+const getSaved = pid => posts.getPostFields(pid, ['content', 'sourceContent', 'uid', 'tid'])
+const parseSaved = async (pid, saved) => (await posts.parsePost({ ...saved, pid })).content
 
 // The post's category. NodeBB doesn't always send the tid along (4.17 leaves
 // it out for the post a reply is to), but the result is cached for the whole
@@ -921,11 +968,19 @@ function setSlug (topic, title) {
   topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
 }
 
-// The dropdown with search results. The search page gets cleaned here too.
+// The dropdown with search results. The search page gets cleaned here too. To
+// highlight what was searched for, NodeBB takes every element in a post out and
+// puts them back one by one. With one for each letter that took seconds, and it
+// didn't find any words.
 exports.cleanSearch = async function (data) {
   const found = data && data.result && data.result.posts
 
-  if (Array.isArray(found)) found.forEach((post) => { if (post && post.topic) stripTitle(post.topic) })
+  if (Array.isArray(found)) {
+    found.forEach((post) => {
+      if (post && post.topic) stripTitle(post.topic)
+      if (post && typeof post.content === 'string') post.content = uncolour(post.content)
+    })
+  }
 
   return data
 }
@@ -1020,39 +1075,74 @@ exports.cleanNotification = async function (data) {
       if (typeof notification[key] === 'string') notification[key] = stripText(notification[key])
     })
 
-    if (typeof notification.bodyLong === 'string') notification.bodyLong = await cleanBody(notification.bodyLong, notification.pid)
+    if (typeof notification.bodyLong === 'string') {
+      if (notification.type === 'new-message-flag') notification.bodyLong = await flaggedMessage(notification)
+      notification.bodyLong = await cleanBody(notification.bodyLong, notification.pid)
+    }
   }
 
   return data
 }
 
-// The text of a notification. While NodeBB makes a post ready for other
-// servers, it can put it in before it's been coloured, or as it was typed.
-// That's sent as html, so it's turned into html first, or code would lose the
-// markers in it.
-async function cleanBody (text, pid) {
-  if (pid && usesColors(text) && text === (await posts.getPostFields(pid, ['content'])).content) {
-    return plugins.hooks.fire('filter:parse.raw', stripMarkdown(text))
-  }
+// NodeBB cuts off the html of a flagged chat message at 500 characters. With
+// colours that's only about 12 letters, so do that again without them.
+async function flaggedMessage ({ nid, bodyLong }) {
+  if (bodyLong.length < MAX_FLAGGED) return bodyLong
 
-  return remove(readEquals(text))
+  // flag:message:<mid>:<uid>
+  const content = await messaging.getMessageField(String(nid).split(':')[2], 'content')
+  if (!usesColors(content)) return bodyLong
+
+  const html = uncolour(await plugins.hooks.fire('filter:parse.raw', String(content)))
+  return html.length > MAX_FLAGGED ? html.slice(0, MAX_FLAGGED - 3) + '...' : html
 }
 
-// [[notifications:key, bob, title]]. A bracket at the end of the title is
-// escaped, so that it doesn't run into the ones of the token.
+// The text of a notification. While NodeBB makes a post ready for other
+// servers, it can put it in before it's been coloured, or as it's saved. Then
+// it takes the html of the post, or code in markdown would lose its markers.
+async function cleanBody (text, pid) {
+  if (pid && usesColors(text)) {
+    const saved = await getSaved(pid)
+    if (saved && saved.content === text) {
+      // Up to NodeBB 4.8 an edited post still has its old html in the cache.
+      posts.clearCachedPost(String(pid))
+      text = await parseSaved(pid, saved)
+    }
+  }
+
+  // Without colours, since NodeBB sends an email about a chat message right away
+  // if its html is over 1000 characters, rather than when it's still unread later.
+  return uncolour(remove(readEquals(text)))
+}
+
+// [[notifications:key, bob, title]]. The brackets of the token aren't next to
+// the title, so a title that ends in one can lose its markers.
 function stripToken (text) {
   const inner = text.slice(2, -2)
   if (!text.startsWith('[[') || !text.endsWith(']]') || !usesColors(inner)) return stripText(text)
 
-  return '[[' + stripText(inner).replace(/(?<!\])\]$/, '&rsqb;') + ']]'
+  return '[[' + stripText(inner) + ']]'
 }
 
 // The templates write = as &#x3D;, and so do the meta tags of NodeBB 4.13.
 const readEquals = html => html.replace(/-&#x3D;/g, '-=').replace(/&#x3D;-/g, '=-')
 
+// These have several texts in them that are clean already, and a marker that's
+// code in one could pair up with one in the next.
+function isCleanEmail (data) {
+  if (data.template === 'digest') return true
+  if (data.template !== 'notification') return false
+
+  // The one about a queued post also has the title, as it was typed.
+  const { notification } = data._raw || {}
+  return !notification || notification.type !== 'post-queue'
+}
+
 exports.cleanEmail = async function (data) {
   if (data) {
     if (typeof data.subject === 'string') data.subject = stripText(data.subject)
+    if (isCleanEmail(data)) return data
+
     if (typeof data.html === 'string') data.html = remove(readEquals(data.html))
     if (typeof data.plaintext === 'string') data.plaintext = stripMarkers(data.plaintext, maskCodeOf(data.html, data.plaintext))
   }
@@ -1254,11 +1344,12 @@ exports.parseController = async function (data) {
       })
     }
 
-    // og:title etc. from the topic controller
+    // The title tags. The description comes from the html of a post, so any
+    // markers left in it are code.
     const metaTags = data.res && data.res.locals && data.res.locals.metaTags
     if (Array.isArray(metaTags)) {
       metaTags.forEach((tag) => {
-        if (tag && typeof tag.content === 'string') tag.content = stripText(readEquals(tag.content))
+        if (tag && typeof tag.content === 'string' && !/description$/.test(tag.name || tag.property)) tag.content = stripText(readEquals(tag.content))
       })
     }
 
