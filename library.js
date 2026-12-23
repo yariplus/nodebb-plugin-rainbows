@@ -1110,7 +1110,9 @@ async function cleanBody (text, pid) {
     }
   }
 
-  return remove(readEquals(text))
+  // Without colours, since NodeBB sends an email about a chat message right away
+  // if its html is over 1000 characters, rather than when it's still unread later.
+  return uncolour(remove(readEquals(text)))
 }
 
 // [[notifications:key, bob, title]]. The brackets of the token aren't next to

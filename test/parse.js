@@ -320,7 +320,7 @@ describe('posts', function () {
     }
 
     assert.strictEqual(await notify('-=You are a terrible person and I will find you=- **now**'), '<p>You are a terrible person and I will find you <strong>now</strong></p>\n')
-    assert.strictEqual(await notify('-=Hi=-'), await lib.parseRaw('-=Hi=-'))
+    assert.strictEqual(await notify('-=Hi=-'), 'Hi')
     assert.strictEqual(await notify('-=(red,blue)' + 'word '.repeat(200) + '=-'), ('<p>' + 'word '.repeat(200)).slice(0, 497) + '...')
     assert.strictEqual(await notify('word '.repeat(200)), 'word '.repeat(200).slice(0, 497) + '...')
   })
@@ -497,18 +497,24 @@ describe('cleaning titles', function () {
   it('takes the markers out of posts in notifications', async function () {
     const { data } = await lib.cleanNotification({ data: { bodyLong: '<p>-=(red,blue)hello=- <code>-=a=-</code> ~[you]~ -&#x3D;x&#x3D;-</p>' } })
     assert.strictEqual(data.bodyLong, '<p>hello <code>-=a=-</code> you x</p>')
+
+    // NodeBB sends an email right away if this is over 1000 characters.
+    const text = 'Are you coming to the party on Saturday?'
+    const chat = await lib.cleanNotification({ data: { type: 'new-chat', bodyLong: '<p>' + await lib.parseRaw('-=' + text + '=-') + '</p>' } })
+    assert.strictEqual(chat.data.bodyLong, '<p>' + text + '</p>')
   })
 
   it('keeps code whole when NodeBB puts a post in a notification as it is saved', async function () {
     const clean = async (saved, bodyLong = saved.content) => {
       forum.saved = { 1: saved }
-      return plain((await lib.cleanNotification({ data: { pid: 1, bodyLong } })).data.bodyLong)
+      return (await lib.cleanNotification({ data: { pid: 1, bodyLong } })).data.bodyLong
     }
 
     const content = '-=(red,blue)Hi=- **you** `-=a=-`\n\n```\n<b> i -= 1;\nx=-2;\n```'
-    const html = '<p><span class="rainbowified">Hi</span> <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
+    const html = '<p>Hi <strong>you</strong> <code>-=a=-</code></p>\n<pre><code>&lt;b&gt; i -= 1;\nx=-2;\n</code></pre>\n'
     assert.strictEqual(await clean({ content, markdown: true }), html)
-    assert.strictEqual(await clean({ content, markdown: true }, html), html)
+    // Already coloured
+    assert.strictEqual(await clean({ content, markdown: true }, html.replace('Hi', await lib.parseRaw('-=(red,blue)Hi=-'))), html)
 
     // An edited post, with the old one in the cache
     forum.cached = { 1: '<p>old</p>' }
@@ -521,7 +527,7 @@ describe('cleaning titles', function () {
 
     // Posts by members who can't use colours
     await withSettings({ postsModsOnly: 'on' }, async () => {
-      assert.strictEqual(await clean({ content, markdown: true }), html.replace(/<\/?span[^>]*>/g, ''))
+      assert.strictEqual(await clean({ content, markdown: true }), html)
     })()
   })
 

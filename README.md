@@ -66,7 +66,7 @@ A colored topic title. Put the markers in the title when you write the topic:
 
 Each colored character adds some HTML to the page, so one post gets at most about 2,000 colored pieces. When a post has more rainbow text than that, neighboring characters share a color (on long text this looks the same), and any rainbow that still doesn't fit is shown without colors. A rainbow uses at most 100 colors.
 
-Titles have their colors on topic pages and in topic lists. Everywhere else, such as in widgets, search results, notifications, emails and feeds, they're plain text. So are posts in search results and posts sent to other servers.
+Titles have their colors on topic pages and in topic lists. Everywhere else, such as in widgets, search results, notifications, emails and feeds, they're plain text. So are posts and chats in search results, notifications and emails, and posts sent to other servers.
 
 ## Settings and Themes
 
