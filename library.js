@@ -16,10 +16,11 @@ const pubsub = NodeBB('./src/pubsub')
 const SocketPlugins = NodeBB('./src/socket.io/plugins')
 const routeHelpers = NodeBB('./src/routes/helpers')
 const slugify = NodeBB('./src/slugify')
+const nconf = NodeBB('nconf')
 const validator = NodeBB('validator')
 
 const RainbowVis = require('./lib/rainbowvis.js')
-const { isColor, isRainbowColour, findRainbows, mask, makesBrackets, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
+const { isColor, isRainbowColour, findRainbows, mask, stripMarkers, stripText, stripMarkdown } = require('./lib/markers.js')
 
 // name -> theme options, as saved
 let themes = Object.create(null)
@@ -45,6 +46,9 @@ const defaultSettings = {
   lumModifier: '40'
 }
 
+// Whether this is NodeBB 4.0 to 4.13
+let translatesPages = false
+
 // The switches (true/false) and modifiers (numbers) in use
 let settings = {}
 
@@ -62,6 +66,9 @@ exports.onLoad = async function ({ app, router }) {
   await migrateSettings()
   await loadSettings()
   runBeforeLinkPreview()
+
+  const [major, minor] = String(nconf.get('version')).split('.').map(Number)
+  translatesPages = major === 4 && minor < 14
 
   // A few places in NodeBB send titles as saved and have no hook for them, so
   // strip the markers from the response on the way out.
@@ -515,12 +522,7 @@ function freeLinks (text) {
   return result + text.slice(last)
 }
 
-// Up to 4.13 NodeBB escapes [[ and ]] in the html of a post, since it translates
-// its pages. Its hook runs after ours, and with a span around each bracket it
-// wouldn't see them, but they'd be back once something takes the spans out. So
-// with isPost, two brackets always go in one span, and a rainbow that starts or
-// ends between two is left as it is.
-function parse (text, isPost) {
+function parse (text) {
   if (!text) return text
 
   text = freeLinks(String(text))
@@ -538,16 +540,11 @@ function parse (text, isPost) {
   let result = ''
   let last = 0
   let r = 0
-  // The last character before the rainbow
-  let previous = ''
 
   // Build the string by hand: using String.replace here would expand $',
   // $` and $& in user content (see #24).
   rainbows.forEach((rainbow) => {
     let html = text.slice(rainbow.start, rainbow.end)
-
-    if (rainbow.start > last) previous = text[rainbow.start - 1]
-    const splitsBrackets = isPost && (makesBrackets(previous, text[rainbow.contentStart]) || makesBrackets(text[rainbow.contentEnd - 1], text[rainbow.end]))
 
     // Each run of characters between tags needs its own spans, so a rainbow
     // with more tags in it than spans left can't fit.
@@ -557,11 +554,10 @@ function parse (text, isPost) {
     while (r < ranges.length && ranges[r][0] < rainbow.end) { tags++; r++ }
 
     const fits = budget > 0 && tags < budget
-    const prepared = splitsBrackets ? null : fits ? prepare(text, rainbow, ranges, firstRange) : undefined
-    previous = text[(prepared === null ? rainbow.end : rainbow.contentEnd) - 1]
+    const prepared = fits ? prepare(text, rainbow, ranges, firstRange) : undefined
 
     if (prepared !== null) {
-      const coloured = prepared ? render(prepared, perColour, isPost) : null
+      const coloured = prepared ? render(prepared, perColour) : null
 
       if (coloured && coloured.spans <= budget) {
         html = coloured.html
@@ -624,7 +620,7 @@ function prepare (text, rainbow, ranges, r) {
 
 // Write the html for one rainbow, sharing each colour between perColour
 // characters. Returns { html, spans }.
-function render ({ options, ownColors, tokens, characters, vis }, perColour, joinBrackets) {
+function render ({ options, ownColors, tokens, characters, vis }, perColour) {
   const steps = Math.ceil(characters / perColour)
 
   // Number of colour steps before the gradient repeats.
@@ -649,9 +645,6 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
   let step = -1 // colour step of the open colour span, or -1
   let space = '' // whitespace not written yet
   let offset = 0
-  // The end of the character before this one, if nothing's in between. A
-  // bracket can be one character with an accent, or with a sign before it.
-  let previous = ''
 
   const closeColour = () => {
     if (step !== -1) html += '</span>'
@@ -669,7 +662,7 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
         inRun = true
       }
 
-      const at = joinBrackets && makesBrackets(previous, token.text[0]) ? step : Math.floor(offset / perColour)
+      const at = Math.floor(offset / perColour)
 
       if (at !== step) {
         closeColour()
@@ -691,8 +684,6 @@ function render ({ options, ownColors, tokens, characters, vis }, perColour, joi
       inRun = false
       html += token.text
     }
-
-    previous = token.type === 'character' ? token.text.slice(-1) : ''
   })
 
   closeColour()
@@ -810,7 +801,27 @@ exports.parsePost = async function (data) {
     allowed = await canColor(postData.uid, await getCid(postData))
   }
 
-  postData.content = allowed ? parse(postData.content, true) : remove(postData.content)
+  postData.content = allowed ? parse(postData.content) : remove(postData.content)
+
+  return data
+}
+
+// Up to 4.13 NodeBB translates its pages, so it escapes [[ and ]] in posts. It
+// can't see them with spans in between, but some pages take the spans out later.
+// So escape those here. This runs after the hook that NodeBB cleans html in,
+// since that turns entities back into characters.
+const SPLIT_LEFT = /\[(?:(?:<\/?span\b[^<>]*>)+\[)+/g
+const SPLIT_RIGHT = /\](?:(?:<\/?span\b[^<>]*>)+\])+/g
+const escapeOutsideTags = (html, bracket, entity) => html.split(/(<[^<>]*>)/).map((part, i) => i % 2 ? part : part.replace(bracket, entity)).join('')
+
+exports.escapeBrackets = async function (data) {
+  const { postData, type } = data
+
+  if (translatesPages && type !== 'markdown' && postData && postData.content) {
+    postData.content = String(postData.content)
+      .replace(SPLIT_LEFT, match => escapeOutsideTags(match, '[', '&lsqb;'))
+      .replace(SPLIT_RIGHT, match => escapeOutsideTags(match, ']', '&rsqb;'))
+  }
 
   return data
 }

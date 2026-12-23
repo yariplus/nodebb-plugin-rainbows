@@ -40,6 +40,7 @@ const forum = {
   cached: {},
   // cid -> groups that moderate it
   modGroups: { 1: [], 2: ['helpers'] },
+  version: '4.17.1',
   // How many times the post cache was cleared
   resets: 0
 }
@@ -102,6 +103,7 @@ const stubs = {
     topics: { filterTids: async (privilege, tids) => tids }
   },
   './src/slugify': text => text.toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, ''),
+  nconf: { get: () => forum.version },
   validator: require('validator'),
   sbd: require('sbd'),
   pretty: require('pretty')

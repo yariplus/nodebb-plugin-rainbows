@@ -209,35 +209,43 @@ describe('posts', function () {
     assert.strictEqual(await post({ content: '-=hi=-' }, 'markdown'), '-=hi=-')
   })
 
-  it('lets NodeBB escape translation tokens in rainbows', async function () {
-    // What's left after NodeBB escapes them and something takes the tags out.
-    const text = async content => (await post({ content })).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;').replace(/<[^>]*>/g, '')
-    const long = 'long text '.repeat(400)
+  it('lets no translation tokens through that NodeBB would have escaped', async function () {
+    const escape = async (content, type) => (await lib.escapeBrackets({ postData: { content }, type })).postData.content
+    // What's left after NodeBB escapes them and something takes the spans out.
+    const text = async content => (await escape(await post({ content }))).replace(/\[\[/g, '&lsqb;&lsqb;').replace(/\]\]/g, '&rsqb;&rsqb;').replace(/<[^>]*>/g, '')
+    const shown = html => html.replace(/&lsqb;/g, '[').replace(/&rsqb;/g, ']')
 
-    assert.strictEqual(await text('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
-    assert.strictEqual(await text('~[See [[a:b, c]]]~(red)'), 'See &lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
-    assert.strictEqual(await text('-=[[[a:b, c]]]=-'), '&lsqb;&lsqb;[a:b, c&rsqb;&rsqb;]')
-    for (const shift of ['', 'x', 'xy', 'xyz']) {
-      assert.strictEqual(await text('-=' + shift + ' [[a:b, c]] ' + long + '=-'), shift + ' &lsqb;&lsqb;a:b, c&rsqb;&rsqb; ' + long)
+    try {
+      forum.version = '4.13.0'
+      await lib.onLoad({ router: {} })
+
+      assert.strictEqual(await text('-=[[a:b, c]]=-'), '&lsqb;&lsqb;a:b, c&rsqb;&rsqb;')
+      assert.strictEqual(await text('[[a]] -=[b] [ [=-'), '&lsqb;&lsqb;a&rsqb;&rsqb; [b] [ [')
+      // The spans don't have to be ours, and code for editing isn't html.
+      const typed = '[<span class="rainbowified">[a:b, c]</span>]'
+      assert.strictEqual(await escape(typed), '&lsqb;<span class="rainbowified">&lsqb;a:b, c&rsqb;</span>&rsqb;')
+      assert.strictEqual(await escape(typed, 'markdown'), typed)
+
+      assert.strictEqual(await escape('[<span title="[[">[</span>[<span>['), '&lsqb;<span title="[[">&lsqb;</span>&lsqb;<span>&lsqb;')
+      const long = '[<span>'.repeat(20000)
+      assert.strictEqual((await escape(long + '[')).length, long.length + 5 * 20000 + 6)
+
+      // U+0600 and U+0301 make one character with the bracket next to them.
+      const parts = ['[', '[', '[', ']', ']', ']', 'a', ' ', '-=', '=-', '~[', ']~', '(red)', '&amp;', '\u0600', '\u0301', '\u200d', '\ufe0f', '\ud83d\ude00', '\ud83c\uddf3', '\u1100', '\u0e33', '\r\n', 'word '.repeat(400)]
+      for (let i = 0; i < 1000; i++) {
+        const content = '-=' + Array.from({ length: 3 + i % 12 }, (x, j) => parts[Math.floor(Math.random() * parts.length)]).join('') + '=-'
+        const plain = await text(content)
+        assert.ok(!/\[\[|\]\]/.test(plain), JSON.stringify(content))
+        assert.strictEqual(shown(plain), (await post({ content })).replace(/<[^>]*>/g, ''))
+      }
+    } finally {
+      forum.version = '4.17.1'
+      await lib.onLoad({ router: {} })
     }
-    // Rainbows that start or end between two brackets
-    for (const content of ['[-=[a:b, c]=-]', '-=[=--=[a:b, c]]=-', '[~[[a:b, c]]~]', '-=[[a:b, c]=--=]=-', '[-=red=--=[a:b, c]=-]']) {
-      assert.ok(!/\[\[.*\]\]/.test(await text(content)), content)
-    }
 
-    // U+0600 and an accent make one character with the bracket next to them.
-    assert.strictEqual(await text('-=\u0600[[a:b, c]]\u0301=-'), '\u0600&lsqb;&lsqb;a:b, c&rsqb;&rsqb;\u0301')
-
-    const parts = ['[', '[', '[', ']', ']', ']', 'a', ' ', '-=', '=-', '~[', ']~', '(red)', '&amp;', '\u0600', '\u0301', '\u200d', '\ufe0f', '\ud83d\ude00', '\ud83c\uddf3', '\u1100', '\u0e33', '\r\n']
-    for (let i = 0; i < 20000; i++) {
-      const content = '-=' + Array.from({ length: 3 + i % 12 }, (x, j) => parts[Math.floor(Math.random() * parts.length)]).join('') + '=-'
-      const plain = await text(content)
-      assert.ok(!/\[\[/.test(plain) && !/\]\]/.test(plain), JSON.stringify(content))
-    }
-
-    const html = await post({ content: '-=[ok] [[no]]=- [-=x=-]' })
-    assert.strictEqual(html.match(/style="color/g).length, 9)
-    assert.ok(html.includes('>[[</span>') && html.includes('>]]</span>') && html.endsWith(']') && !html.includes('-='))
+    // Newer versions don't translate their pages.
+    const html = await post({ content: '-=[[a:b, c]]=-' })
+    assert.strictEqual(await escape(html), html)
   })
 
   it('leaves code alone in the text versions of posts', async function () {
