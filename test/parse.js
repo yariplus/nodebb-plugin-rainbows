@@ -700,6 +700,11 @@ describe('topic titles', function () {
     assert.strictEqual((await lib.cleanNewTopic(typed)).topic.title, '-=typed')
   })
 
+  it('leaves the options out of the titles to sort by', async function () {
+    const { titles } = await lib.cleanSortTitles({ titles: ['-=(yellow,red)Apple=-', '~[Date]~(blue)', 'Plain', '', undefined] })
+    assert.deepStrictEqual(titles, ['Apple', 'Date', 'Plain', '', undefined])
+  })
+
   it('leaves the options out of addresses', async function () {
     const slug = async title => (await lib.cleanSlug({ topic: { tid: 5, title, slug: '5/old' } })).topic.slug
 

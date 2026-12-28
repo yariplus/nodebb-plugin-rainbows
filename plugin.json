@@ -22,6 +22,7 @@
 		{ "hook": "filter:topics.get",         "method": "cleanTopics", "priority": 100 },
 		{ "hook": "filter:topic.create",       "method": "cleanNewTopic" },
 		{ "hook": "filter:topic.edit",         "method": "cleanSlug" },
+		{ "hook": "filter:category-sort-by-title.titles", "method": "cleanSortTitles" },
 		{ "hook": "filter:search.contentGetResult", "method": "cleanSearch" },
 		{ "hook": "filter:composer.push",      "method": "cleanComposer" },
 		{ "hook": "filter:admin.header.build", "method": "adminHeader" },

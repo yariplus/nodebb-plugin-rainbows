@@ -964,6 +964,13 @@ exports.cleanSlug = async function (data) {
   return data
 }
 
+// nodebb-plugin-category-sort-by-title asks for the titles to sort by. The colors
+// come before the text in some titles.
+exports.cleanSortTitles = async function (data) {
+  data.titles = data.titles.map(title => typeof title === 'string' ? stripText(title) : title)
+  return data
+}
+
 function setSlug (topic, title) {
   topic.slug = topic.tid + '/' + (slugify(title) || 'topic')
 }
